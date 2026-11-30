@@ -12,11 +12,18 @@ import type {
   User,
 } from '../../shared/types';
 
+interface StaticAuthAccount {
+  email: string;
+  passwordHash: string;
+  userId: string;
+}
+
 interface StaticDbState {
   users: User[];
   katalog: Katalog[];
   resep: Resep[];
   pooling: PoolingOrderRecord[];
+  authAccounts?: StaticAuthAccount[];
   poSecretHex?: string;
 }
 
@@ -500,6 +507,105 @@ export async function handleStaticFallbackRequest(
       };
       db.users.push(user);
       saveStaticDb(db);
+    }
+    setCurrentStaticUser(user.id);
+    return { ok: true, status: 200, user };
+  }
+
+  if (path === '/api/auth/register' && method === 'POST') {
+    const nama = typeof body.nama === 'string' ? body.nama.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const role = body.role;
+    const kota = typeof body.kota === 'string' ? body.kota.trim() : '';
+    const whatsapp = typeof body.whatsapp === 'string' ? body.whatsapp.trim() : '';
+
+    if (!nama || nama.length < 2 || nama.length > 60) {
+      return { ok: false, status: 400, message: 'Nama usaha atau nama lengkap wajib diisi (2–60 karakter).' };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { ok: false, status: 400, message: 'Format email tidak valid.' };
+    }
+    if (password.length < 8 || password.length > 128) {
+      return { ok: false, status: 400, message: 'Kata sandi wajib diisi minimal 8 karakter.' };
+    }
+    if (role !== 'umkm' && role !== 'supplier') {
+      return { ok: false, status: 400, message: 'Pendaftaran akun baru hanya tersedia untuk peran UMKM atau Supplier.' };
+    }
+
+    const accounts = db.authAccounts ?? [];
+    if (accounts.some((a) => a.email === email)) {
+      return { ok: false, status: 409, message: 'Email ini sudah terdaftar. Silakan masuk menggunakan kata sandi Anda.' };
+    }
+
+    const saltBytes = new Uint8Array(16);
+    crypto.getRandomValues(saltBytes);
+    const saltHex = Array.from(saltBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    const hashHex = Array.from(new Uint8Array(derivedBits), (b) => b.toString(16).padStart(2, '0')).join('');
+
+    const cleanWa = whatsapp.replace(/\D/g, '');
+    const user: User = {
+      id: `${role}-${Math.random().toString(36).slice(2, 8)}`,
+      nama,
+      role,
+      kota: kota || 'Indonesia',
+      whatsapp: role === 'supplier' && cleanWa ? cleanWa : undefined,
+      tagline: role === 'umkm' ? 'Akun UMKM Terdaftar' : 'Supplier Lokal Terdaftar',
+    };
+    db.users.push(user);
+    db.authAccounts = [...accounts, { email, passwordHash: `${saltHex}:${hashHex}`, userId: user.id }];
+    saveStaticDb(db);
+    setCurrentStaticUser(user.id);
+    return { ok: true, status: 201, message: 'Pendaftaran akun berhasil.', user };
+  }
+
+  if (path === '/api/auth/password-login' && method === 'POST') {
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!email || !password) {
+      return { ok: false, status: 400, message: 'Email dan kata sandi wajib diisi.' };
+    }
+
+    const accounts = db.authAccounts ?? [];
+    const acc = accounts.find((a) => a.email === email);
+    if (!acc) {
+      return { ok: false, status: 401, message: 'Email atau kata sandi salah. Silakan periksa kembali.' };
+    }
+
+    const [saltHex, expectedHash] = acc.passwordHash.split(':');
+    const saltBytes = new Uint8Array((saltHex.match(/.{1,2}/g) ?? []).map((b) => parseInt(b, 16)));
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    const actualHash = Array.from(new Uint8Array(derivedBits), (b) => b.toString(16).padStart(2, '0')).join('');
+    if (actualHash !== expectedHash) {
+      return { ok: false, status: 401, message: 'Email atau kata sandi salah. Silakan periksa kembali.' };
+    }
+
+    const user = db.users.find((u) => u.id === acc.userId);
+    if (!user) {
+      return { ok: false, status: 401, message: 'Akun tidak ditemukan.' };
     }
     setCurrentStaticUser(user.id);
     return { ok: true, status: 200, user };

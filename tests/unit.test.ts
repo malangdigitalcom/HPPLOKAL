@@ -315,6 +315,90 @@ async function runTests() {
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+
+  // 5. Real Email & Password Sign Up / Login Tests
+  await resetDbForTesting();
+  const authApp = createApiApp({ authRateLimitMax: 20 });
+  const authServer = http.createServer(authApp);
+  await new Promise<void>((resolve) => authServer.listen(0, '127.0.0.1', resolve));
+  const authAddress = authServer.address();
+  assert.ok(authAddress && typeof authAddress === 'object');
+  const authBaseUrl = `http://127.0.0.1:${authAddress.port}`;
+
+  try {
+    // Public signup cannot register admin role
+    const adminSignupRes = await fetch(`${authBaseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        nama: 'Fake Admin',
+        email: 'fakeadmin@example.com',
+        password: 'PasswordKuat123',
+        role: 'admin',
+        kota: 'Jakarta',
+      }),
+    });
+    assert.equal(adminSignupRes.status, 400);
+
+    // Valid UMKM signup succeeds and issues session cookie
+    const signupRes = await fetch(`${authBaseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        nama: 'Kopi Sinar Baru',
+        email: 'pemilik@kopisinar.id',
+        password: 'PasswordKuat123',
+        role: 'umkm',
+        kota: 'Bandung',
+      }),
+    });
+    assert.equal(signupRes.status, 201);
+
+    // Duplicate email rejected (409)
+    const dupSignupRes = await fetch(`${authBaseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        nama: 'Kopi Sinar Duplikat',
+        email: 'pemilik@kopisinar.id',
+        password: 'PasswordKuat123',
+        role: 'umkm',
+        kota: 'Bandung',
+      }),
+    });
+    assert.equal(dupSignupRes.status, 409);
+
+    // Wrong password rejected (401)
+    const badPwRes = await fetch(`${authBaseUrl}/api/auth/password-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        email: 'pemilik@kopisinar.id',
+        password: 'SalahPassword999',
+      }),
+    });
+    assert.equal(badPwRes.status, 401);
+
+    // Correct email & password succeeds (200) and authenticates /api/auth/session
+    const goodPwRes = await fetch(`${authBaseUrl}/api/auth/password-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        email: 'pemilik@kopisinar.id',
+        password: 'PasswordKuat123',
+      }),
+    });
+    assert.equal(goodPwRes.status, 200);
+    const cookie = (goodPwRes.headers.get('set-cookie') ?? '').split(';')[0];
+    const sessionRes = await fetch(`${authBaseUrl}/api/auth/session`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(sessionRes.status, 200);
+
+    console.log('✓ Unit test Sign Up & Login email/kata sandi (scrypt + anti-admin-signup) lolos.');
+  } finally {
+    await new Promise<void>((resolve) => authServer.close(() => resolve()));
+  }
 }
 
 runTests().catch((err) => {

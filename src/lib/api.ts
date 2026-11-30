@@ -17,6 +17,8 @@ const BYPASS_FIRESTORE_ROUTES = new Set([
   '/api/auth/demo-users',
   '/api/auth/login',
   '/api/auth/custom-login',
+  '/api/auth/register',
+  '/api/auth/password-login',
   '/api/po/verify',
 ]);
 

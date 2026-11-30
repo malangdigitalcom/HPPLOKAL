@@ -3,6 +3,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
+import { SimulationLoginPage } from './pages/SimulationLoginPage';
 import { SupplierDashboard } from './pages/SupplierDashboard';
 import { UmkmDashboard } from './pages/UmkmDashboard';
 import { VerifyPoPage } from './pages/VerifyPoPage';
@@ -14,6 +15,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/loginsimulasi" element={<SimulationLoginPage />} />
           <Route path="/verifikasi" element={<VerifyPoPage />} />
           <Route path="/dashboard/admin" element={<AdminDashboard />} />
           <Route path="/dashboard/supplier" element={<SupplierDashboard />} />

@@ -30,7 +30,13 @@ import {
   listResepByOwner,
   saveResepForUser,
 } from './services/resep.service';
-import { findOrCreateCustomUser, findUserById, listUsersPublic } from './store/mock-db';
+import {
+  authenticateAccountWithPassword,
+  findOrCreateCustomUser,
+  findUserById,
+  listUsersPublic,
+  registerAccountWithPassword,
+} from './store/mock-db';
 import type { PurchaseOrderPayload, User } from '../shared/types';
 
 declare global {
@@ -281,6 +287,121 @@ export function createApiApp(options: ApiAppOptions = {}) {
         ok: false,
         status: 400,
         message: 'Akun demo tidak ditemukan di sistem.',
+      });
+      return;
+    }
+
+    const token = createSessionToken(user);
+    setSessionCookie(req, res, token);
+
+    res.json({
+      ok: true,
+      status: 200,
+      user,
+    });
+  });
+
+  // Public: real Sign Up (email + scrypt-hashed password; role restricted to umkm/supplier)
+  app.post('/api/auth/register', authLimiter, async (req, res) => {
+    const nama = typeof req.body?.nama === 'string' ? req.body.nama.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const role = req.body?.role;
+    const kota = typeof req.body?.kota === 'string' ? req.body.kota.trim() : '';
+    const whatsapp = typeof req.body?.whatsapp === 'string' ? req.body.whatsapp.trim() : '';
+
+    if (!nama || nama.length < 2 || nama.length > 60) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Nama usaha atau nama lengkap wajib diisi (2–60 karakter).',
+      });
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Format email tidak valid.',
+      });
+      return;
+    }
+
+    if (password.length < 8 || password.length > 128) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Kata sandi wajib diisi minimal 8 karakter.',
+      });
+      return;
+    }
+
+    if (role !== 'umkm' && role !== 'supplier') {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Pendaftaran akun baru hanya tersedia untuk peran UMKM atau Supplier.',
+      });
+      return;
+    }
+
+    const created = await registerAccountWithPassword({
+      email,
+      password,
+      nama,
+      role,
+      kota: kota || 'Indonesia',
+      whatsapp: role === 'supplier' ? whatsapp : undefined,
+    });
+
+    if (!created.ok) {
+      res.status(created.status).json({
+        ok: false,
+        status: created.status,
+        message: created.message,
+      });
+      return;
+    }
+
+    const token = createSessionToken(created.user);
+    setSessionCookie(req, res, token);
+
+    res.status(201).json({
+      ok: true,
+      status: 201,
+      message: 'Pendaftaran akun berhasil.',
+      user: created.user,
+    });
+  });
+
+  // Public: real Login (email + password verified against scrypt hash)
+  app.post('/api/auth/password-login', authLimiter, async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!email || !password) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Email dan kata sandi wajib diisi.',
+      });
+      return;
+    }
+
+    const user = await authenticateAccountWithPassword(email, password);
+    if (!user) {
+      recordSecurityViolation({
+        userId: email.slice(0, 60),
+        role: 'anonim',
+        aksi: 'POST /api/auth/password-login',
+        alasan: 'Email atau kata sandi tidak cocok',
+        httpStatus: 401,
+      });
+      res.status(401).json({
+        ok: false,
+        status: 401,
+        message: 'Email atau kata sandi salah. Silakan periksa kembali.',
       });
       return;
     }

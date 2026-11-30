@@ -83,7 +83,7 @@ export function LandingPage() {
                     to="/login"
                     className="inline-flex items-center gap-2 rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900 transition-colors whitespace-nowrap"
                   >
-                    Masuk / Mulai Demo
+                    Masuk / Daftar
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                   <Link
@@ -315,7 +315,10 @@ export function LandingPage() {
           </div>
           <div className="flex items-center gap-6 text-sm text-stone-600">
             <Link to="/login" className="hover:text-stone-900 hover:underline underline-offset-4">
-              Masuk Demo
+              Masuk / Daftar
+            </Link>
+            <Link to="/loginsimulasi" className="hover:text-stone-900 hover:underline underline-offset-4">
+              Mode Simulasi
             </Link>
             <Link to="/verifikasi" className="hover:text-stone-900 hover:underline underline-offset-4">
               Verifikasi PO

@@ -9,7 +9,14 @@ import type {
   SecurityLogEntry,
   User,
 } from '../../shared/types';
+import { hashPassword, verifyPassword } from '../auth/password';
 import { signPurchaseOrder } from '../crypto/po-signature';
+
+export interface AuthAccount {
+  email: string;
+  passwordHash: string;
+  userId: string;
+}
 
 export interface MockDatabase {
   users: User[];
@@ -17,6 +24,7 @@ export interface MockDatabase {
   resep: Resep[];
   pooling: PoolingOrderRecord[];
   securityLogs: SecurityLogEntry[];
+  authAccounts: AuthAccount[];
 }
 
 function createInitialDb(): MockDatabase {
@@ -332,6 +340,7 @@ function createInitialDb(): MockDatabase {
     resep,
     pooling,
     securityLogs: [],
+    authAccounts: [],
   };
 }
 
@@ -405,4 +414,60 @@ export async function findOrCreateCustomUser(params: {
 
   db.users.push(created);
   return created;
+}
+
+export async function registerAccountWithPassword(params: {
+  email: string;
+  password: string;
+  nama: string;
+  role: 'umkm' | 'supplier';
+  kota: string;
+  whatsapp?: string;
+}): Promise<{ ok: true; user: User } | { ok: false; status: number; message: string }> {
+  const db = getDb();
+  const normalizedEmail = params.email.trim().toLowerCase();
+
+  if (db.authAccounts.some((acc) => acc.email === normalizedEmail)) {
+    return {
+      ok: false,
+      status: 409,
+      message: 'Email ini sudah terdaftar. Silakan masuk menggunakan kata sandi Anda.',
+    };
+  }
+
+  const cleanWa = params.whatsapp ? params.whatsapp.replace(/\D/g, '') : '';
+  const user: User = {
+    id: `${params.role}-${crypto.randomUUID().slice(0, 6)}`,
+    nama: params.nama.trim(),
+    role: params.role,
+    kota: params.kota.trim() || 'Indonesia',
+    whatsapp: params.role === 'supplier' && cleanWa ? cleanWa : undefined,
+    tagline: params.role === 'umkm' ? 'Akun UMKM Terdaftar' : 'Supplier Lokal Terdaftar',
+  };
+
+  db.users.push(user);
+  db.authAccounts.push({
+    email: normalizedEmail,
+    passwordHash: hashPassword(params.password),
+    userId: user.id,
+  });
+
+  return { ok: true, user };
+}
+
+export async function authenticateAccountWithPassword(
+  email: string,
+  password: string
+): Promise<User | null> {
+  const db = getDb();
+  const normalizedEmail = email.trim().toLowerCase();
+  const account = db.authAccounts.find((acc) => acc.email === normalizedEmail);
+  if (!account) {
+    return null;
+  }
+  if (!verifyPassword(password, account.passwordHash)) {
+    return null;
+  }
+  const user = db.users.find((u) => u.id === account.userId);
+  return user ? { ...user } : null;
 }

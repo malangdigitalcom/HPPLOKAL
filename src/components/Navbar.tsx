@@ -20,6 +20,12 @@ export function Navbar() {
           aria-label="Navigasi utama"
           className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600"
         >
+          <Link
+            to="/"
+            className="hover:text-stone-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          >
+            Beranda
+          </Link>
           <a
             href={isHome ? '#perbandingan' : '/#perbandingan'}
             className="hover:text-stone-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
@@ -31,12 +37,6 @@ export function Navbar() {
             className="hover:text-stone-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
             Alur Peran
-          </a>
-          <a
-            href={isHome ? '#keamanan' : '/#keamanan'}
-            className="hover:text-stone-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-          >
-            Keamanan
           </a>
           <Link
             to="/verifikasi"

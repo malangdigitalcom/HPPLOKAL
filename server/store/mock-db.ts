@@ -51,7 +51,7 @@ function createInitialDb(): MockDatabase {
       nama: 'Roastery & Bakehouse Pagi',
       role: 'umkm',
       kota: 'Yogyakarta',
-      tagline: 'UMKM Lain (Pemilik Resep #2 untuk Uji IDOR)',
+      tagline: 'UMKM Kuliner & Roastery Yogyakarta',
     },
     {
       id: 'umkm-3',

@@ -78,7 +78,7 @@ export function LoginPage() {
             Masuk ke Prototipe LokalHPP
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-stone-600">
-            Pilih salah satu akun demo terdaftar di bawah ini. Server akan menerbitkan cookie sesi HTTP-Only bertanda tangan HMAC-SHA256 sesuai peran akun tersebut.
+            Pilih salah satu akun demo terdaftar di bawah ini untuk mencoba alur kerja UMKM, Supplier, atau Admin.
           </p>
         </div>
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, FileSignature, Lock, ShieldCheck, Store } from 'lucide-react';
+import { ArrowRight, Store } from 'lucide-react';
 import { calculateHpp, formatAngka, formatRupiah } from '../../shared/hpp';
 import type { Katalog } from '../../shared/types';
 import { Navbar } from '../components/Navbar';
@@ -99,19 +99,19 @@ export function LandingPage() {
                 <div>
                   <div className="text-xs text-stone-500">Privasi Resep</div>
                   <div className="mt-1 font-display text-base font-semibold text-stone-900">
-                    Terisolasi
+                    Khusus Pemilik
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-stone-500">Kontrol Akses</div>
+                  <div className="text-xs text-stone-500">Skema Belanja</div>
                   <div className="mt-1 font-display text-base font-semibold text-stone-900">
-                    3 Peran Terpisah
+                    Patungan Kuota
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-stone-500">Dokumen PO</div>
+                  <div className="text-xs text-stone-500">Dokumen Pesanan</div>
                   <div className="mt-1 font-display text-base font-semibold text-stone-900">
-                    HMAC-SHA256
+                    PO Terverifikasi
                   </div>
                 </div>
               </div>
@@ -306,51 +306,6 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 3 Kartu Keamanan */}
-        <section id="keamanan" className="border-t border-stone-200 bg-white py-14">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="max-w-2xl">
-              <h2 className="font-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
-                Arsitektur keamanan yang dapat diuji langsung di aplikasi
-              </h2>
-              <p className="mt-2 text-sm leading-relaxed text-stone-600">
-                Setiap kontrol keamanan dijalankan di server dan dapat diuji melalui Simulator Uji Keamanan di dalam dasbor.
-              </p>
-            </div>
-
-            <div className="mt-8 grid gap-6 md:grid-cols-3">
-              <div className="rounded-xl border border-stone-200 bg-[#F9F8F6] p-6">
-                <Lock className="h-5 w-5 text-emerald-800" />
-                <h3 className="mt-4 font-display text-lg font-semibold text-stone-900">
-                  Isolasi Resep
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-stone-600">
-                  Resep dan takaran bahan hanya dapat dibaca oleh UMKM pemiliknya. Permintaan lintas akun, termasuk dari Admin atau Supplier, ditolak server dengan HTTP 403.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-stone-200 bg-[#F9F8F6] p-6">
-                <ShieldCheck className="h-5 w-5 text-emerald-800" />
-                <h3 className="mt-4 font-display text-lg font-semibold text-stone-900">
-                  Otorisasi RBAC
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-stone-600">
-                  Identitas dan peran dibaca dari cookie sesi HTTP-Only bertanda tangan HMAC-SHA256, bukan dari input klien. Setiap percobaan eskalasi hak akses dicatat di log server.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-stone-200 bg-[#F9F8F6] p-6">
-                <FileSignature className="h-5 w-5 text-emerald-800" />
-                <h3 className="mt-4 font-display text-lg font-semibold text-stone-900">
-                  Tanda Tangan PO
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-stone-600">
-                  Purchase Order gabungan ditandatangani HMAC-SHA256 di server dan diverifikasi menggunakan perbandingan timing-safe. Perubahan satu digit pada PO akan langsung terbaca tidak sah.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
       </main>
 
       <footer className="border-t border-stone-200 bg-[#F9F8F6] py-8">

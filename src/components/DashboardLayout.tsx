@@ -6,14 +6,12 @@ import {
   LogOut,
   Menu,
   Package,
-  Shield,
   ShieldAlert,
   Store,
   X,
 } from 'lucide-react';
 import type { Role, User } from '../../shared/types';
 import { apiRequest } from '../lib/api';
-import { SecuritySimulator } from './SecuritySimulator';
 
 interface DashboardLayoutProps {
   requiredRole: Role;
@@ -38,7 +36,6 @@ export function DashboardLayout({
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [roleMismatch, setRoleMismatch] = useState(false);
-  const [showSimulator, setShowSimulator] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -164,18 +161,6 @@ export function DashboardLayout({
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => setShowSimulator((v) => !v)}
-            className={`w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors text-left ${
-              showSimulator
-                ? 'bg-emerald-50 text-emerald-900'
-                : 'text-stone-700 hover:bg-stone-100 hover:text-stone-900'
-            }`}
-          >
-            <Shield className="h-4 w-4 text-emerald-800" />
-            <span>Simulator Keamanan</span>
-          </button>
         </nav>
 
         <div className="border-t border-stone-200 p-4">
@@ -218,18 +203,6 @@ export function DashboardLayout({
             <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowSimulator((v) => !v)}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  showSimulator
-                    ? 'border-emerald-800 bg-emerald-800 text-white'
-                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-                }`}
-              >
-                <Shield className="h-3.5 w-3.5" />
-                {showSimulator ? 'Tutup Simulator' : 'Uji Keamanan'}
-              </button>
-              <button
-                type="button"
                 onClick={() => void handleLogout()}
                 className="hidden sm:inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 transition-colors whitespace-nowrap shrink-0"
               >
@@ -268,7 +241,6 @@ export function DashboardLayout({
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-6">
-          {showSimulator && <SecuritySimulator currentUser={user} />}
           {children(user)}
         </main>
       </div>

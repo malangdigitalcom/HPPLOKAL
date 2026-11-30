@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ClipboardCheck, ExternalLink, FileSignature, MessageCircle, ShieldAlert } from 'lucide-react';
+import { Check, ClipboardCheck, ExternalLink, FileSignature, MessageCircle } from 'lucide-react';
 import { formatRupiah } from '../../shared/hpp';
 import type {
   AdminPoolingView,
   Katalog,
   PurchaseOrder,
-  SecurityLogEntry,
 } from '../../shared/types';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { apiRequest } from '../lib/api';
@@ -35,7 +34,6 @@ export function AdminDashboard() {
   const [katalogList, setKatalogList] = useState<Katalog[]>([]);
   const [poolingList, setPoolingList] = useState<AdminPoolingView[]>([]);
   const [poList, setPoList] = useState<PurchaseOrder[]>([]);
-  const [securityLogs, setSecurityLogs] = useState<SecurityLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -45,17 +43,15 @@ export function AdminDashboard() {
 
   const loadAll = useCallback(async () => {
     setLoading(true);
-    const [resKat, resPool, resPo, resLog] = await Promise.all([
+    const [resKat, resPool, resPo] = await Promise.all([
       apiRequest<Katalog[]>('/api/katalog'),
       apiRequest<AdminPoolingView[]>('/api/pooling'),
       apiRequest<PurchaseOrder[]>('/api/po'),
-      apiRequest<SecurityLogEntry[]>('/api/security/logs'),
     ]);
 
     if (resKat.ok && Array.isArray(resKat.data)) setKatalogList(resKat.data);
     if (resPool.ok && Array.isArray(resPool.data)) setPoolingList(resPool.data);
     if (resPo.ok && Array.isArray(resPo.data)) setPoList(resPo.data);
-    if (resLog.ok && Array.isArray(resLog.data)) setSecurityLogs(resLog.data);
     setLoading(false);
   }, []);
 
@@ -366,57 +362,6 @@ export function AdminDashboard() {
             )}
           </section>
 
-          {/* Section 4: Log Pelanggaran Keamanan */}
-          <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6">
-            <div className="flex items-center gap-2.5 border-b border-stone-200 pb-4">
-              <ShieldAlert className="h-5 w-5 text-rose-700" />
-              <div>
-                <h2 className="font-display text-lg font-semibold text-stone-900">
-                  Log Pelanggaran Keamanan Server
-                </h2>
-                <p className="text-xs text-stone-500">
-                  Catatan percobaan akses ilegal (HTTP 401/403) pada sesi server aktif.
-                </p>
-              </div>
-            </div>
-
-            {securityLogs.length === 0 ? (
-              <p className="mt-4 text-sm text-stone-500">
-                Belum ada catatan pelanggaran akses.
-              </p>
-            ) : (
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-stone-200 text-stone-500">
-                    <tr>
-                      <th className="py-2 pr-3">Waktu</th>
-                      <th className="py-2 px-3">Pengguna</th>
-                      <th className="py-2 px-3">Aksi</th>
-                      <th className="py-2 px-3">Alasan Penolakan</th>
-                      <th className="py-2 pl-3 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-200">
-                    {securityLogs.map((log) => (
-                      <tr key={log.id}>
-                        <td className="py-2.5 pr-3 font-mono tabular-nums text-stone-500 whitespace-nowrap">
-                          {new Date(log.waktu).toLocaleTimeString('id-ID')}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-stone-800">
-                          {log.userId} ({log.role})
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-stone-700">{log.aksi}</td>
-                        <td className="py-2.5 px-3 text-stone-600">{log.alasan}</td>
-                        <td className="py-2.5 pl-3 text-right font-mono font-semibold text-rose-700">
-                          HTTP {log.httpStatus}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
         </div>
       )}
     </DashboardLayout>

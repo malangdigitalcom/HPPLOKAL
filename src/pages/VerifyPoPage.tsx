@@ -180,7 +180,7 @@ export function VerifyPoPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <p className="text-xs text-stone-500">
-              Tips uji SEC-03: ubah Total Kuantitas sebesar 1 kg lalu klik verifikasi ulang.
+              Pastikan seluruh kolom sesuai dengan dokumen Purchase Order yang diterima.
             </p>
             <button
               type="submit"

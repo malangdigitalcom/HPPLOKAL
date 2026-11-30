@@ -1,0 +1,372 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Daftar UID administrator terverifikasi untuk otorisasi kurasi dan penerbitan PO.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna LokalHPP yang menyimpan identitas usaha, peran, dan kota asal.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["umkm", "supplier", "admin"]
+        },
+        "kota": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "whatsapp": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "nama", "role", "kota", "createdAt", "updatedAt"]
+    },
+    "KatalogItem": {
+      "title": "KatalogItem",
+      "description": "Penawaran bahan baku grosir dari supplier lokal beserta harga pasar, harga grosir, dan minimal kuota.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierNama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "namaBahan": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "hargaPasarPerKg": {
+          "type": "integer"
+        },
+        "hargaGrosirPerKg": {
+          "type": "integer"
+        },
+        "minKuotaKg": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "supplierId",
+        "supplierNama",
+        "namaBahan",
+        "hargaPasarPerKg",
+        "hargaGrosirPerKg",
+        "minKuotaKg",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ResepUmkm": {
+      "title": "ResepUmkm",
+      "description": "Resep produksi privat milik satu UMKM untuk menghitung HPP eceran vs grosir.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "umkmId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "namaProduk": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "jumlahUnit": {
+          "type": "integer"
+        },
+        "hargaJualPerUnit": {
+          "type": "integer"
+        },
+        "bahan": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "umkmId",
+        "namaProduk",
+        "jumlahUnit",
+        "hargaJualPerUnit",
+        "bahan",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PoolingAggregate": {
+      "title": "PoolingAggregate",
+      "description": "Agregasi total kilogram patungan untuk satu katalog terkurasi tanpa membuka identitas peserta.",
+      "type": "object",
+      "properties": {
+        "katalogId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierNama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "namaBahan": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "hargaPasarPerKg": {
+          "type": "integer"
+        },
+        "hargaGrosirPerKg": {
+          "type": "integer"
+        },
+        "minKuotaKg": {
+          "type": "integer"
+        },
+        "totalKg": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["terbuka", "penuh", "po_terbit"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "katalogId",
+        "supplierId",
+        "supplierNama",
+        "namaBahan",
+        "hargaPasarPerKg",
+        "hargaGrosirPerKg",
+        "minKuotaKg",
+        "totalKg",
+        "status",
+        "updatedAt"
+      ]
+    },
+    "KontribusiPeserta": {
+      "title": "KontribusiPeserta",
+      "description": "Catatan kontribusi kg milik masing-masing UMKM dalam satu pooling order (hanya terbaca oleh UMKM pemiliknya).",
+      "type": "object",
+      "properties": {
+        "umkmId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "katalogId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kg": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["umkmId", "katalogId", "kg", "updatedAt"]
+    },
+    "PurchaseOrderRecord": {
+      "title": "PurchaseOrderRecord",
+      "description": "Dokumen Purchase Order gabungan resmi yang diterbitkan Admin untuk Supplier terkait.",
+      "type": "object",
+      "properties": {
+        "idPo": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "katalogId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierNama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "supplierWhatsapp": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "namaBahan": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "totalKg": {
+          "type": "integer"
+        },
+        "hargaGrosirPerKg": {
+          "type": "integer"
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "idPo",
+        "katalogId",
+        "supplierId",
+        "supplierNama",
+        "namaBahan",
+        "totalKg",
+        "hargaGrosirPerKg",
+        "timestamp",
+        "signature",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Daftar UID administrator yang berhak menyetujui katalog dan menerbitkan PO."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna LokalHPP (akses baca terbatas pada pemilik atau Admin)."
+    },
+    "/katalog/{katalogId}": {
+      "schema": { "$ref": "#/entities/KatalogItem" },
+      "description": "Katalog bahan baku grosir dari supplier lokal."
+    },
+    "/resep/{resepId}": {
+      "schema": { "$ref": "#/entities/ResepUmkm" },
+      "description": "Resep HPP privat milik masing-masing UMKM."
+    },
+    "/pooling/{katalogId}": {
+      "schema": { "$ref": "#/entities/PoolingAggregate" },
+      "description": "Agregasi total kg patungan per katalog tanpa identitas peserta."
+    },
+    "/pooling/{katalogId}/kontribusi/{umkmUid}": {
+      "schema": { "$ref": "#/entities/KontribusiPeserta" },
+      "description": "Rincian kontribusi kg milik masing-masing UMKM (terisolasi per pemilik)."
+    },
+    "/purchase_orders/{idPo}": {
+      "schema": { "$ref": "#/entities/PurchaseOrderRecord" },
+      "description": "Purchase Order gabungan bertanda tangan yang diterbitkan oleh Admin."
+    }
+  }
+}

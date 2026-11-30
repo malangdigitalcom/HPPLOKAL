@@ -1,3 +1,5 @@
+import { auth } from './firebase';
+import { handleFirestoreApiRequest } from './firestoreService';
 import { handleStaticFallbackRequest } from './staticFallbackStore';
 
 export interface ApiResponse<T = unknown> {
@@ -10,10 +12,26 @@ export interface ApiResponse<T = unknown> {
   valid?: boolean;
 }
 
+const BYPASS_FIRESTORE_ROUTES = new Set([
+  '/api/auth/demo-users',
+  '/api/auth/login',
+  '/api/auth/custom-login',
+  '/api/po/verify',
+]);
+
 export async function apiRequest<T = unknown>(
   url: string,
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> {
+  const path = url.split('?')[0];
+
+  // Wait for Firebase Auth state restoration before checking currentUser
+  await auth.authStateReady();
+
+  if (auth.currentUser && !BYPASS_FIRESTORE_ROUTES.has(path)) {
+    return (await handleFirestoreApiRequest(url, options)) as ApiResponse<T>;
+  }
+
   const headers = new Headers(options.headers);
   headers.set('X-Requested-With', 'LokalHPP');
   if (options.body && !headers.has('Content-Type')) {
@@ -30,7 +48,6 @@ export async function apiRequest<T = unknown>(
     const contentType = res.headers.get('content-type') ?? '';
     const isJson = contentType.includes('application/json');
 
-    // When deployed to static CDN hosts (e.g., Netlify), /api/* returns 404 or HTML fallback.
     if (!isJson || res.status === 404 || res.status === 405) {
       return (await handleStaticFallbackRequest(url, options)) as ApiResponse<T>;
     }

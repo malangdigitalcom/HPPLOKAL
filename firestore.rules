@@ -1,0 +1,367 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdminEmail() {
+      return isVerifiedUser() && request.auth.token.email == 'karyamawan@gmail.com';
+    }
+
+    function isAdmin() {
+      return isAdminEmail() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'nama', 'role', 'kota', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'nama', 'role', 'kota', 'whatsapp', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.nama is string
+        && data.nama.size() >= 2
+        && data.nama.size() <= 60
+        && data.role in ['umkm', 'supplier', 'admin']
+        && data.kota is string
+        && data.kota.size() >= 1
+        && data.kota.size() <= 40
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 8 && data.whatsapp.size() <= 20 && data.whatsapp.matches('^[0-9]+$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKatalog(data) {
+      return data.keys().hasAll(['id', 'supplierId', 'supplierNama', 'namaBahan', 'hargaPasarPerKg', 'hargaGrosirPerKg', 'minKuotaKg', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'supplierId', 'supplierNama', 'namaBahan', 'hargaPasarPerKg', 'hargaGrosirPerKg', 'minKuotaKg', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.supplierId)
+        && data.supplierNama is string
+        && data.supplierNama.size() >= 2
+        && data.supplierNama.size() <= 60
+        && data.namaBahan is string
+        && data.namaBahan.size() >= 2
+        && data.namaBahan.size() <= 80
+        && data.hargaPasarPerKg is int
+        && data.hargaPasarPerKg > 0
+        && data.hargaGrosirPerKg is int
+        && data.hargaGrosirPerKg > 0
+        && data.hargaGrosirPerKg < data.hargaPasarPerKg
+        && data.minKuotaKg is int
+        && data.minKuotaKg >= 1
+        && data.status in ['pending', 'approved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResep(data) {
+      return data.keys().hasAll(['id', 'umkmId', 'namaProduk', 'jumlahUnit', 'hargaJualPerUnit', 'bahan', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'umkmId', 'namaProduk', 'jumlahUnit', 'hargaJualPerUnit', 'bahan', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.umkmId)
+        && data.namaProduk is string
+        && data.namaProduk.size() >= 2
+        && data.namaProduk.size() <= 100
+        && data.jumlahUnit is int
+        && data.jumlahUnit >= 1
+        && data.hargaJualPerUnit is int
+        && data.hargaJualPerUnit >= 0
+        && data.bahan is list
+        && data.bahan.size() >= 1
+        && data.bahan.size() <= 30
+        && data.bahan[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPooling(data) {
+      return data.keys().hasAll(['katalogId', 'supplierId', 'supplierNama', 'namaBahan', 'hargaPasarPerKg', 'hargaGrosirPerKg', 'minKuotaKg', 'totalKg', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['katalogId', 'supplierId', 'supplierNama', 'namaBahan', 'hargaPasarPerKg', 'hargaGrosirPerKg', 'minKuotaKg', 'totalKg', 'status', 'updatedAt'])
+        && isValidId(data.katalogId)
+        && isValidId(data.supplierId)
+        && data.supplierNama is string
+        && data.supplierNama.size() >= 2
+        && data.supplierNama.size() <= 60
+        && data.namaBahan is string
+        && data.namaBahan.size() >= 2
+        && data.namaBahan.size() <= 80
+        && data.hargaPasarPerKg is int
+        && data.hargaPasarPerKg > 0
+        && data.hargaGrosirPerKg is int
+        && data.hargaGrosirPerKg > 0
+        && data.hargaGrosirPerKg < data.hargaPasarPerKg
+        && data.minKuotaKg is int
+        && data.minKuotaKg >= 1
+        && data.totalKg is int
+        && data.totalKg >= 0
+        && data.totalKg <= data.minKuotaKg
+        && data.status in ['terbuka', 'penuh', 'po_terbit']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKontribusi(data) {
+      return data.keys().hasAll(['umkmId', 'katalogId', 'kg', 'updatedAt'])
+        && data.keys().hasOnly(['umkmId', 'katalogId', 'kg', 'updatedAt'])
+        && isValidId(data.umkmId)
+        && isValidId(data.katalogId)
+        && data.kg is int
+        && data.kg >= 1
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseOrder(data) {
+      return data.keys().hasAll(['idPo', 'katalogId', 'supplierId', 'supplierNama', 'namaBahan', 'totalKg', 'hargaGrosirPerKg', 'timestamp', 'signature', 'createdAt'])
+        && data.keys().hasOnly(['idPo', 'katalogId', 'supplierId', 'supplierNama', 'supplierWhatsapp', 'namaBahan', 'totalKg', 'hargaGrosirPerKg', 'timestamp', 'signature', 'createdAt'])
+        && isValidId(data.idPo)
+        && isValidId(data.katalogId)
+        && isValidId(data.supplierId)
+        && data.supplierNama is string
+        && data.supplierNama.size() >= 2
+        && data.supplierNama.size() <= 60
+        && (!('supplierWhatsapp' in data) || (data.supplierWhatsapp is string && data.supplierWhatsapp.size() >= 8 && data.supplierWhatsapp.size() <= 20 && data.supplierWhatsapp.matches('^[0-9]+$')))
+        && data.namaBahan is string
+        && data.namaBahan.size() >= 2
+        && data.namaBahan.size() <= 80
+        && data.totalKg is int
+        && data.totalKg >= 1
+        && data.hargaGrosirPerKg is int
+        && data.hargaGrosirPerKg > 0
+        && data.timestamp is string
+        && data.timestamp.size() >= 10
+        && data.timestamp.size() <= 40
+        && data.signature is string
+        && data.signature.size() == 64
+        && data.signature.matches('^[0-9a-fA-F]{64}$')
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admins
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdminEmail();
+      allow create, update: if isValidId(uid) && isAdmin() && isValidAdmin(incoming()) && incoming().uid == uid && incoming().createdAt == request.time;
+      allow delete: if isValidId(uid) && isAdminEmail();
+    }
+
+    // 2. Users (PII isolated; no self-assigned admin role)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdminEmail();
+      allow create: if isValidId(uid)
+        && isVerifiedUser()
+        && isOwner(uid)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role in ['umkm', 'supplier'] || isAdmin());
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'kota', 'whatsapp', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 3. Katalog
+    match /katalog/{katalogId} {
+      allow get: if isValidId(katalogId) && isSignedIn() && (
+        existing().status == 'approved'
+        || existing().supplierId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().status == 'approved'
+        || existing().supplierId == request.auth.uid
+        || isAdminEmail()
+      );
+      allow create: if isValidId(katalogId)
+        && isVerifiedUser()
+        && isValidKatalog(incoming())
+        && incoming().id == katalogId
+        && incoming().supplierId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status == 'pending' && getUserRole() == 'supplier')
+          || isAdmin()
+        );
+      allow update: if isValidId(katalogId)
+        && isVerifiedUser()
+        && isValidKatalog(incoming())
+        && incoming().id == existing().id
+        && incoming().supplierId == existing().supplierId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || (
+            existing().supplierId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['namaBahan', 'hargaPasarPerKg', 'hargaGrosirPerKg', 'minKuotaKg', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(katalogId) && isAdmin();
+    }
+
+    // 4. Resep (Strict UMKM Owner Isolation — even Admins cannot read)
+    match /resep/{resepId} {
+      allow get: if isValidId(resepId) && isSignedIn() && existing().umkmId == request.auth.uid;
+      allow list: if isSignedIn() && existing().umkmId == request.auth.uid;
+      allow create: if isValidId(resepId)
+        && isVerifiedUser()
+        && isValidResep(incoming())
+        && incoming().id == resepId
+        && incoming().umkmId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getUserRole() == 'umkm';
+      allow update: if isValidId(resepId)
+        && isVerifiedUser()
+        && isValidResep(incoming())
+        && existing().umkmId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().umkmId == existing().umkmId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['namaProduk', 'jumlahUnit', 'hargaJualPerUnit', 'bahan', 'updatedAt']);
+      allow delete: if isValidId(resepId) && isVerifiedUser() && existing().umkmId == request.auth.uid;
+    }
+
+    // 5. Pooling Aggregate (No participant PII)
+    match /pooling/{katalogId} {
+      allow get: if isValidId(katalogId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(katalogId)
+        && isAdmin()
+        && isValidPooling(incoming())
+        && incoming().katalogId == katalogId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(katalogId)
+        && isVerifiedUser()
+        && isValidPooling(incoming())
+        && incoming().katalogId == existing().katalogId
+        && incoming().supplierId == existing().supplierId
+        && incoming().minKuotaKg == existing().minKuotaKg
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Admin issues PO when quota is full
+          (
+            isAdmin()
+            && existing().status == 'penuh'
+            && incoming().status == 'po_terbit'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Action: UMKM joins quota anonymously
+          || (
+            existing().status == 'terbuka'
+            && incoming().totalKg > existing().totalKg
+            && incoming().totalKg <= existing().minKuotaKg
+            && (
+              (incoming().totalKg == existing().minKuotaKg && incoming().status == 'penuh')
+              || (incoming().totalKg < existing().minKuotaKg && incoming().status == 'terbuka')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['totalKg', 'status', 'updatedAt'])
+            && getUserRole() == 'umkm'
+            && getAfter(/databases/$(database)/documents/pooling/$(katalogId)/kontribusi/$(request.auth.uid)).data.umkmId == request.auth.uid
+          )
+        );
+      allow delete: if false;
+
+      // 5a. Kontribusi subcollection (strictly isolated per UMKM owner)
+      match /kontribusi/{umkmUid} {
+        allow get: if isValidId(katalogId) && isValidId(umkmUid) && isSignedIn() && isOwner(umkmUid) && existing().umkmId == request.auth.uid;
+        allow list: if isSignedIn() && existing().umkmId == request.auth.uid;
+        allow create: if isValidId(katalogId)
+          && isValidId(umkmUid)
+          && isVerifiedUser()
+          && isOwner(umkmUid)
+          && isValidKontribusi(incoming())
+          && incoming().umkmId == request.auth.uid
+          && incoming().katalogId == katalogId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/pooling/$(katalogId))
+          && (getAfter(/databases/$(database)/documents/pooling/$(katalogId)).data.totalKg - get(/databases/$(database)/documents/pooling/$(katalogId)).data.totalKg) == incoming().kg;
+        allow update: if isValidId(katalogId)
+          && isValidId(umkmUid)
+          && isVerifiedUser()
+          && isOwner(umkmUid)
+          && isValidKontribusi(incoming())
+          && incoming().umkmId == existing().umkmId
+          && incoming().katalogId == existing().katalogId
+          && incoming().kg > existing().kg
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['kg', 'updatedAt'])
+          && (getAfter(/databases/$(database)/documents/pooling/$(katalogId)).data.totalKg - get(/databases/$(database)/documents/pooling/$(katalogId)).data.totalKg) == (incoming().kg - existing().kg);
+        allow delete: if false;
+      }
+    }
+
+    // 6. Purchase Orders (Admin sees all; Supplier sees own; immutable once created)
+    match /purchase_orders/{idPo} {
+      allow get: if isValidId(idPo) && isSignedIn() && (existing().supplierId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().supplierId == request.auth.uid || isAdminEmail());
+      allow create: if isValidId(idPo)
+        && isAdmin()
+        && isValidPurchaseOrder(incoming())
+        && incoming().idPo == idPo
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/pooling/$(incoming().katalogId))
+        && getAfter(/databases/$(database)/documents/pooling/$(incoming().katalogId)).data.status == 'po_terbit';
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowRight, ShieldAlert, UserPlus } from 'lucide-react';
+import { signInWithPopup, type User as FirebaseUser } from 'firebase/auth';
+import { AlertCircle, ArrowRight, Database, ShieldAlert, UserPlus } from 'lucide-react';
 import type { Role, User } from '../../shared/types';
 import { Navbar } from '../components/Navbar';
 import { apiRequest } from '../lib/api';
+import { auth, googleProvider } from '../lib/firebase';
+import { fetchFirebaseUserProfile, saveFirebaseUserProfile } from '../lib/firestoreService';
 
 const ROLE_GROUP_INFO: Record<Role, { judul: string; keterangan: string }> = {
   umkm: {
@@ -28,7 +31,12 @@ export function LoginPage() {
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Custom login form state
+  // Firebase Google Auth state
+  const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
+  const [needsProfileSetup, setNeedsProfileSetup] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  // Shared custom / onboarding form state
   const [customNama, setCustomNama] = useState('');
   const [customRole, setCustomRole] = useState<Role>('umkm');
   const [customKota, setCustomKota] = useState('');
@@ -39,26 +47,100 @@ export function LoginPage() {
 
   useEffect(() => {
     let active = true;
-    async function loadDemoUsers() {
+    async function init() {
+      await auth.authStateReady();
+      if (!active) return;
+
+      if (auth.currentUser) {
+        try {
+          const existing = await fetchFirebaseUserProfile(auth.currentUser.uid);
+          if (!active) return;
+          if (existing) {
+            navigate(`/dashboard/${existing.role}`, { replace: true });
+            return;
+          }
+          setGoogleUser(auth.currentUser);
+          setCustomNama(auth.currentUser.displayName ?? '');
+          if (auth.currentUser.email?.toLowerCase() === 'karyamawan@gmail.com') {
+            setCustomRole('admin');
+          }
+          setNeedsProfileSetup(true);
+        } catch {
+          // Allow user to retry or use quick login
+        }
+      }
+
       const res = await apiRequest<User[]>('/api/auth/demo-users');
       if (!active) return;
       if (res.ok && Array.isArray(res.users)) {
         setUsers(res.users);
-      } else {
-        setErrorMsg('Gagal memuat daftar akun demo dari server.');
       }
       setLoading(false);
     }
-    void loadDemoUsers();
+    void init();
     return () => {
       active = false;
     };
-  }, []);
+  }, [navigate]);
+
+  async function handleGoogleLogin() {
+    setGoogleLoading(true);
+    setErrorMsg(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const existing = await fetchFirebaseUserProfile(cred.user.uid);
+      if (existing) {
+        navigate(`/dashboard/${existing.role}`, { replace: true });
+        return;
+      }
+      setGoogleUser(cred.user);
+      setCustomNama(cred.user.displayName ?? '');
+      if (cred.user.email?.toLowerCase() === 'karyamawan@gmail.com') {
+        setCustomRole('admin');
+      }
+      setNeedsProfileSetup(true);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `Gagal masuk dengan Google: ${err.message}`
+          : 'Gagal masuk dengan Google.'
+      );
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
+
+  async function handleCompleteGoogleProfile(e: FormEvent) {
+    e.preventDefault();
+    if (!googleUser) return;
+    setCustomSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const saved = await saveFirebaseUserProfile({
+        uid: googleUser.uid,
+        email: googleUser.email ?? '',
+        nama: customNama,
+        role: customRole,
+        kota: customKota,
+        whatsapp: customRole === 'supplier' ? customWhatsapp : undefined,
+      });
+      navigate(`/dashboard/${saved.role}`, { replace: true });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal menyimpan profil ke Firestore.'
+      );
+      setCustomSubmitting(false);
+    }
+  }
 
   async function handleCustomLogin(e: FormEvent) {
     e.preventDefault();
     setCustomSubmitting(true);
     setErrorMsg(null);
+
+    if (auth.currentUser) {
+      await auth.signOut();
+    }
 
     const res = await apiRequest<User>('/api/auth/custom-login', {
       method: 'POST',
@@ -83,6 +165,10 @@ export function LoginPage() {
     setSubmittingId(demoUserId);
     setErrorMsg(null);
 
+    if (auth.currentUser) {
+      await auth.signOut();
+    }
+
     const res = await apiRequest<User>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ demoUserId }),
@@ -98,6 +184,7 @@ export function LoginPage() {
   }
 
   const rolesOrder: Role[] = ['umkm', 'supplier', 'admin'];
+  const isAdminGoogleEmail = googleUser?.email?.toLowerCase() === 'karyamawan@gmail.com';
 
   return (
     <div className="min-h-screen bg-[#F9F8F6] text-stone-900">
@@ -109,7 +196,7 @@ export function LoginPage() {
             Masuk ke Dasbor LokalHPP
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-stone-600">
-            Buat akun usaha Anda sendiri untuk masuk langsung ke dasbor, atau pilih salah satu akun demo yang sudah memiliki data contoh.
+            Masuk dengan akun Google Anda untuk menyimpan resep, katalog, dan patungan kuota secara permanen di database Cloud Firestore, atau gunakan mode cepat di bawah.
           </p>
         </div>
 
@@ -129,97 +216,217 @@ export function LoginPage() {
           </div>
         )}
 
-        {/* Form Login / Buat Akun Sendiri */}
-        <section className="mt-8 rounded-xl border border-stone-200 bg-white p-6">
-          <div className="flex items-center gap-2.5 border-b border-stone-200 pb-4">
-            <UserPlus className="h-5 w-5 text-emerald-800" />
-            <div>
-              <h2 className="font-display text-lg font-semibold text-stone-900">
-                Masuk dengan Akun Sendiri
-              </h2>
-              <p className="text-xs text-stone-500">
-                Masukkan nama usaha dan pilih peran Anda untuk membuka ruang kerja dasbor pribadi.
-              </p>
+        {/* Section 1: Google Sign-In + Firestore Persistence */}
+        <section className="mt-8 rounded-xl border border-emerald-200 bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4">
+            <div className="flex items-center gap-2.5">
+              <Database className="h-5 w-5 text-emerald-800" />
+              <div>
+                <h2 className="font-display text-lg font-semibold text-stone-900">
+                  Masuk dengan Google (Database Firestore)
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Data resep, katalog, kuota, dan PO tersimpan permanen di Cloud Firestore.
+                </p>
+              </div>
             </div>
+
+            {!needsProfileSetup && (
+              <button
+                type="button"
+                onClick={() => void handleGoogleLogin()}
+                disabled={googleLoading}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                {googleLoading ? 'Menghubungkan...' : 'Masuk dengan Google'}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
-          <form onSubmit={(e) => void handleCustomLogin(e)} className="mt-5 grid gap-4 sm:grid-cols-12">
-            <div className="sm:col-span-5">
-              <label className="block text-xs font-medium text-stone-700">
-                Nama Usaha / Nama Lengkap
-              </label>
-              <input
-                type="text"
-                required
-                minLength={2}
-                maxLength={60}
-                value={customNama}
-                onChange={(e) => setCustomNama(e.target.value)}
-                placeholder="Contoh: Kopi Malam Nusantara"
-                className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
-              />
-            </div>
-
-            <div className="sm:col-span-4">
-              <label className="block text-xs font-medium text-stone-700">Peran Dasbor</label>
-              <select
-                value={customRole}
-                onChange={(e) => setCustomRole(e.target.value as Role)}
-                className="mt-1.5 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
-              >
-                <option value="umkm">UMKM / Pemilik Usaha</option>
-                <option value="supplier">Supplier Lokal</option>
-                <option value="admin">Admin Kurasi</option>
-              </select>
-            </div>
-
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-medium text-stone-700">Kota (Opsional)</label>
-              <input
-                type="text"
-                maxLength={40}
-                value={customKota}
-                onChange={(e) => setCustomKota(e.target.value)}
-                placeholder="Mis. Bandung"
-                className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
-              />
-            </div>
-
-            {customRole === 'supplier' && (
-              <div className="sm:col-span-6">
+          {needsProfileSetup && googleUser ? (
+            <form
+              onSubmit={(e) => void handleCompleteGoogleProfile(e)}
+              className="mt-5 grid gap-4 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-12 text-xs text-stone-600">
+                Terhubung sebagai <strong className="text-stone-900">{googleUser.email}</strong>. Lengkapi profil usaha Anda untuk pertama kali:
+              </div>
+              <div className="sm:col-span-5">
                 <label className="block text-xs font-medium text-stone-700">
-                  Nomor WhatsApp Supplier (Opsional, diawali 62)
+                  Nama Usaha / Nama Lengkap
                 </label>
                 <input
                   type="text"
-                  value={customWhatsapp}
-                  onChange={(e) => setCustomWhatsapp(e.target.value)}
-                  placeholder="6281234567890"
-                  className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                  required
+                  minLength={2}
+                  maxLength={60}
+                  value={customNama}
+                  onChange={(e) => setCustomNama(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
                 />
               </div>
-            )}
 
-            <div className="sm:col-span-12 flex flex-wrap items-center justify-between gap-3 pt-1">
-              <p className="text-xs text-stone-500">
-                Jika Anda pernah masuk dengan nama dan peran yang sama, data resep atau katalog Anda tetap tersimpan.
-              </p>
-              <button
-                type="submit"
-                disabled={customSubmitting}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50 transition-colors"
-              >
-                {customSubmitting ? 'Membuka Dasbor...' : 'Masuk ke Dasbor Saya'}
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          </form>
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-medium text-stone-700">Peran Dasbor</label>
+                <select
+                  value={customRole}
+                  onChange={(e) => setCustomRole(e.target.value as Role)}
+                  className="mt-1.5 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                >
+                  <option value="umkm">UMKM / Pemilik Usaha</option>
+                  <option value="supplier">Supplier Lokal</option>
+                  {isAdminGoogleEmail && <option value="admin">Admin Platform</option>}
+                </select>
+              </div>
+
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-medium text-stone-700">Kota</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={40}
+                  value={customKota}
+                  onChange={(e) => setCustomKota(e.target.value)}
+                  placeholder="Bandung"
+                  className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                />
+              </div>
+
+              {customRole === 'supplier' && (
+                <div className="sm:col-span-6">
+                  <label className="block text-xs font-medium text-stone-700">
+                    Nomor WhatsApp Supplier (Opsional, diawali 62)
+                  </label>
+                  <input
+                    type="text"
+                    value={customWhatsapp}
+                    onChange={(e) => setCustomWhatsapp(e.target.value)}
+                    placeholder="6281234567890"
+                    className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="sm:col-span-12 flex items-center justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await auth.signOut();
+                    setGoogleUser(null);
+                    setNeedsProfileSetup(false);
+                  }}
+                  className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  Ganti Akun Google
+                </button>
+                <button
+                  type="submit"
+                  disabled={customSubmitting}
+                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                >
+                  {customSubmitting ? 'Menyimpan...' : 'Simpan Profil & Masuk Dasbor'}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="mt-3 text-xs text-stone-600">
+              Cocok untuk penggunaan nyata dan penyimpanan persisten lintas sesi maupun perangkat.
+            </p>
+          )}
         </section>
 
-        {/* Akun Demo Siap Pakai */}
+        {/* Section 2: Quick Custom Login without Google */}
+        {!needsProfileSetup && (
+          <section className="mt-6 rounded-xl border border-stone-200 bg-white p-6">
+            <div className="flex items-center gap-2.5 border-b border-stone-200 pb-4">
+              <UserPlus className="h-5 w-5 text-stone-700" />
+              <div>
+                <h2 className="font-display text-lg font-semibold text-stone-900">
+                  Masuk Cepat Tanpa Google (Mode Sesi Lokal)
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Buat akun cepat untuk langsung mencoba alur UMKM, Supplier, atau Admin.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={(e) => void handleCustomLogin(e)} className="mt-5 grid gap-4 sm:grid-cols-12">
+              <div className="sm:col-span-5">
+                <label className="block text-xs font-medium text-stone-700">
+                  Nama Usaha / Nama Lengkap
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={60}
+                  value={customNama}
+                  onChange={(e) => setCustomNama(e.target.value)}
+                  placeholder="Contoh: Kopi Malam Nusantara"
+                  className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-medium text-stone-700">Peran Dasbor</label>
+                <select
+                  value={customRole}
+                  onChange={(e) => setCustomRole(e.target.value as Role)}
+                  className="mt-1.5 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                >
+                  <option value="umkm">UMKM / Pemilik Usaha</option>
+                  <option value="supplier">Supplier Lokal</option>
+                  <option value="admin">Admin Kurasi</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-medium text-stone-700">Kota (Opsional)</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={customKota}
+                  onChange={(e) => setCustomKota(e.target.value)}
+                  placeholder="Mis. Bandung"
+                  className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                />
+              </div>
+
+              {customRole === 'supplier' && (
+                <div className="sm:col-span-6">
+                  <label className="block text-xs font-medium text-stone-700">
+                    Nomor WhatsApp Supplier (Opsional, diawali 62)
+                  </label>
+                  <input
+                    type="text"
+                    value={customWhatsapp}
+                    onChange={(e) => setCustomWhatsapp(e.target.value)}
+                    placeholder="6281234567890"
+                    className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="sm:col-span-12 flex flex-wrap items-center justify-end gap-3 pt-1">
+                <button
+                  type="submit"
+                  disabled={customSubmitting}
+                  className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-5 py-2.5 text-sm font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50 transition-colors"
+                >
+                  {customSubmitting ? 'Membuka Dasbor...' : 'Masuk ke Dasbor Saya'}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {/* Section 3: Akun Demo Siap Pakai */}
         <div className="mt-10">
           <div className="rounded-xl border border-stone-200 bg-white p-4 text-xs leading-relaxed text-stone-600">
-            <strong className="text-stone-900">Akun Demo Cepat:</strong> Gunakan salah satu akun di bawah ini jika ingin langsung melihat contoh resep, katalog pending, dan patungan kuota yang sudah terisi.
+            <strong className="text-stone-900">Akun Demo Cepat:</strong> Gunakan salah satu akun di bawah ini untuk mencoba contoh resep, katalog pending, dan patungan kuota yang sudah terisi.
           </div>
 
           {loading ? (

@@ -9,6 +9,8 @@ import type {
 } from '../../shared/types';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { apiRequest } from '../lib/api';
+import { auth } from '../lib/firebase';
+import { seedFirestoreInitialData } from '../lib/firestoreService';
 
 function buildWhatsappUrl(po: PurchaseOrder): string | null {
   if (!po.supplierWhatsapp) return null;
@@ -92,14 +94,34 @@ export function AdminDashboard() {
 
   const pendingKatalog = katalogList.filter((k) => k.status === 'pending');
 
+  async function handleSeedFirestore(adminUser: import('../../shared/types').User) {
+    const res = await seedFirestoreInitialData(adminUser);
+    setActionMsg({ ok: res.ok, text: res.message });
+    await loadAll();
+  }
+
   return (
     <DashboardLayout
       requiredRole="admin"
       pageTitle="Kurasi Katalog, Pantauan Kuota & Penerbitan PO"
       breadcrumb="Dasbor / Admin"
     >
-      {() => (
+      {(user) => (
         <div className="space-y-6">
+          {auth.currentUser && katalogList.length === 0 && !loading && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+              <div>
+                Database Firestore belum memiliki data katalog. Isi data contoh awal (Biji Kopi Lokal, Gula Aren, dan Susu Bubuk) dalam satu klik.
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSeedFirestore(user)}
+                className="rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 whitespace-nowrap"
+              >
+                Isi Data Contoh ke Firestore
+              </button>
+            </div>
+          )}
           {actionMsg && (
             <div
               className={`rounded-xl border px-4 py-3 text-sm ${
@@ -248,9 +270,9 @@ export function AdminDashboard() {
                       </div>
 
                       <div className="mt-4 border-t border-stone-200 pt-4">
-                        {isIssued && pool.po ? (
+                        {isIssued ? (
                           <div className="text-xs font-mono text-emerald-800">
-                            PO telah diterbitkan: {pool.po.idPo}
+                            PO telah diterbitkan{pool.po ? `: ${pool.po.idPo}` : ' (lihat daftar PO di bawah)'}
                           </div>
                         ) : (
                           <div className="space-y-3">

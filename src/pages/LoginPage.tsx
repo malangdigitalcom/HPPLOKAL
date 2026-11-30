@@ -8,6 +8,7 @@ import {
   EyeOff,
   Lock,
   ShieldAlert,
+  ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import type { Role, User } from '../../shared/types';
@@ -16,13 +17,19 @@ import { apiRequest } from '../lib/api';
 import { auth, googleProvider } from '../lib/firebase';
 import { fetchFirebaseUserProfile, saveFirebaseUserProfile } from '../lib/firestoreService';
 
-type AuthTab = 'login' | 'signup';
+type AuthTab = 'login' | 'signup' | 'admin';
+
+interface AdminStatus {
+  envConfigured: boolean;
+  claimed: boolean;
+}
 
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const initialMode = searchParams.get('mode');
   const [activeTab, setActiveTab] = useState<AuthTab>(
-    searchParams.get('mode') === 'signup' ? 'signup' : 'login'
+    initialMode === 'signup' ? 'signup' : initialMode === 'admin' ? 'admin' : 'login'
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -54,6 +61,15 @@ export function LoginPage() {
   const [profileWhatsapp, setProfileWhatsapp] = useState('');
   const [profileSubmitting, setProfileSubmitting] = useState(false);
 
+  // Admin Access (first-run bootstrap claim or passcode/password login)
+  const [adminStatus, setAdminStatus] = useState<AdminStatus>({ envConfigured: false, claimed: false });
+  const [adminNama, setAdminNama] = useState('Admin Kurasi LokalHPP');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [adminSubmitting, setAdminSubmitting] = useState(false);
+
   const unauthorizedReason = searchParams.get('reason') === 'unauthorized';
 
   useEffect(() => {
@@ -81,7 +97,18 @@ export function LoginPage() {
         }
       }
 
-      setCheckingAuth(false);
+      try {
+        const statusRes = await apiRequest<AdminStatus>('/api/auth/admin-status');
+        if (active && statusRes.ok && statusRes.data) {
+          setAdminStatus(statusRes.data);
+        }
+      } catch {
+        // Keep default status if unavailable
+      }
+
+      if (active) {
+        setCheckingAuth(false);
+      }
     }
     void checkAuthState();
     return () => {
@@ -152,6 +179,68 @@ export function LoginPage() {
     }
 
     navigate(`/dashboard/${res.user.role}`, { replace: true });
+  }
+
+  async function handleAdminClaim(e: FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (adminPassword.length < 8) {
+      setErrorMsg('Kata sandi Admin minimal 8 karakter.');
+      return;
+    }
+    if (adminPassword !== adminConfirmPassword) {
+      setErrorMsg('Konfirmasi kata sandi Admin tidak cocok.');
+      return;
+    }
+
+    setAdminSubmitting(true);
+    if (auth.currentUser) {
+      await auth.signOut();
+    }
+
+    const res = await apiRequest<User>('/api/auth/admin-claim', {
+      method: 'POST',
+      body: JSON.stringify({
+        nama: adminNama,
+        email: adminEmail,
+        password: adminPassword,
+      }),
+    });
+
+    if (!res.ok || !res.user) {
+      setErrorMsg(res.message ?? 'Gagal mengaktifkan akses Admin.');
+      setAdminSubmitting(false);
+      return;
+    }
+
+    navigate('/dashboard/admin', { replace: true });
+  }
+
+  async function handleAdminLogin(e: FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    setAdminSubmitting(true);
+
+    if (auth.currentUser) {
+      await auth.signOut();
+    }
+
+    const res = await apiRequest<User>('/api/auth/admin-login', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: adminStatus.envConfigured ? undefined : adminEmail,
+        password: adminPassword,
+      }),
+    });
+
+    if (!res.ok || !res.user) {
+      setErrorMsg(res.message ?? 'Kredensial Admin tidak sesuai.');
+      setAdminSubmitting(false);
+      return;
+    }
+
+    navigate('/dashboard/admin', { replace: true });
   }
 
   async function handleGoogleLogin() {
@@ -380,21 +469,21 @@ export function LoginPage() {
                 </form>
               ) : (
                 <>
-                  {/* Mode Switcher Tabs: Login / Sign Up */}
-                  <div className="grid grid-cols-2 rounded-lg border border-stone-200 bg-[#F9F8F6] p-1">
+                  {/* Mode Switcher Tabs: Login / Sign Up / Admin */}
+                  <div className="grid grid-cols-3 rounded-lg border border-stone-200 bg-[#F9F8F6] p-1">
                     <button
                       type="button"
                       onClick={() => {
                         setActiveTab('login');
                         setErrorMsg(null);
                       }}
-                      className={`rounded-md py-2 text-sm font-semibold transition-colors ${
+                      className={`rounded-md py-2 text-xs sm:text-sm font-semibold transition-colors ${
                         activeTab === 'login'
                           ? 'bg-white text-stone-900 shadow-xs'
                           : 'text-stone-600 hover:text-stone-900'
                       }`}
                     >
-                      Masuk (Login)
+                      Masuk
                     </button>
                     <button
                       type="button"
@@ -402,13 +491,27 @@ export function LoginPage() {
                         setActiveTab('signup');
                         setErrorMsg(null);
                       }}
-                      className={`rounded-md py-2 text-sm font-semibold transition-colors ${
+                      className={`rounded-md py-2 text-xs sm:text-sm font-semibold transition-colors ${
                         activeTab === 'signup'
                           ? 'bg-white text-stone-900 shadow-xs'
                           : 'text-stone-600 hover:text-stone-900'
                       }`}
                     >
-                      Daftar Akun (Sign Up)
+                      Daftar Akun
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('admin');
+                        setErrorMsg(null);
+                      }}
+                      className={`rounded-md py-2 text-xs sm:text-sm font-semibold transition-colors ${
+                        activeTab === 'admin'
+                          ? 'bg-white text-stone-900 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Akses Admin
                     </button>
                   </div>
 
@@ -467,7 +570,7 @@ export function LoginPage() {
                         <ArrowRight className="h-4 w-4" />
                       </button>
                     </form>
-                  ) : (
+                  ) : activeTab === 'signup' ? (
                     <form onSubmit={(e) => void handleSignup(e)} className="mt-6 space-y-4">
                       <div className="grid gap-4 sm:grid-cols-2">
                         <div className="sm:col-span-2">
@@ -600,6 +703,162 @@ export function LoginPage() {
                         className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50 transition-colors"
                       >
                         {signupSubmitting ? 'Mendaftarkan...' : 'Daftar & Masuk Dasbor'}
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </form>
+                  ) : !adminStatus.envConfigured && !adminStatus.claimed ? (
+                    <form onSubmit={(e) => void handleAdminClaim(e)} className="mt-6 space-y-4">
+                      <div className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950">
+                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-800" />
+                        <div className="leading-relaxed">
+                          <strong className="font-semibold">Aktivasi Admin Pertama Kali:</strong> Tetapkan email dan kata sandi Admin utama untuk mengunci akses pengelola. Jika menggunakan Google Cloud Firestore, Anda juga dapat langsung menekan tombol Google di bawah dengan akun <span className="font-mono">karyamawan@gmail.com</span>.
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-stone-700">
+                          Nama Admin Platform
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={60}
+                          value={adminNama}
+                          onChange={(e) => setAdminNama(e.target.value)}
+                          className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-stone-700">
+                          Email Admin
+                        </label>
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={adminEmail}
+                          onChange={(e) => setAdminEmail(e.target.value)}
+                          placeholder="admin@lokalhpp.id"
+                          className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-medium text-stone-700">
+                            Kata Sandi Admin (Min. 8 karakter)
+                          </label>
+                          <div className="relative mt-1.5">
+                            <input
+                              type={showAdminPassword ? 'text' : 'password'}
+                              required
+                              minLength={8}
+                              maxLength={128}
+                              autoComplete="new-password"
+                              value={adminPassword}
+                              onChange={(e) => setAdminPassword(e.target.value)}
+                              placeholder="Minimal 8 karakter"
+                              className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-10 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              aria-label={showAdminPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                              onClick={() => setShowAdminPassword((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-800"
+                            >
+                              {showAdminPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-stone-700">
+                            Konfirmasi Kata Sandi
+                          </label>
+                          <input
+                            type={showAdminPassword ? 'text' : 'password'}
+                            required
+                            minLength={8}
+                            maxLength={128}
+                            autoComplete="new-password"
+                            value={adminConfirmPassword}
+                            onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                            placeholder="Ulangi kata sandi"
+                            className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={adminSubmitting}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50 transition-colors"
+                      >
+                        {adminSubmitting ? 'Mengaktifkan...' : 'Aktifkan & Masuk Dasbor Admin'}
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={(e) => void handleAdminLogin(e)} className="mt-6 space-y-4">
+                      <div className="flex items-start gap-2.5 rounded-lg border border-stone-200 bg-[#F9F8F6] p-3.5 text-xs text-stone-700">
+                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-800" />
+                        <div className="leading-relaxed">
+                          {adminStatus.envConfigured
+                            ? 'Masuk menggunakan passcode Admin yang dikonfigurasi di server, atau gunakan tombol Google di bawah dengan akun karyawan Admin terdaftar.'
+                            : 'Masuk dengan email dan kata sandi Admin yang telah diaktifkan, atau gunakan tombol Google di bawah dengan akun Admin Firestore.'}
+                        </div>
+                      </div>
+
+                      {!adminStatus.envConfigured && (
+                        <div>
+                          <label className="block text-xs font-medium text-stone-700">
+                            Email Admin
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            autoComplete="email"
+                            value={adminEmail}
+                            onChange={(e) => setAdminEmail(e.target.value)}
+                            placeholder="admin@lokalhpp.id"
+                            className="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2.5 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-xs font-medium text-stone-700">
+                          {adminStatus.envConfigured ? 'Passcode Admin' : 'Kata Sandi Admin'}
+                        </label>
+                        <div className="relative mt-1.5">
+                          <input
+                            type={showAdminPassword ? 'text' : 'password'}
+                            required
+                            autoComplete="current-password"
+                            value={adminPassword}
+                            onChange={(e) => setAdminPassword(e.target.value)}
+                            placeholder={adminStatus.envConfigured ? 'Masukkan passcode Admin' : 'Masukkan kata sandi Admin'}
+                            className="w-full rounded-lg border border-stone-300 px-3 py-2.5 pr-10 text-sm text-stone-900 focus:border-emerald-800 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            aria-label={showAdminPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                            onClick={() => setShowAdminPassword((v) => !v)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-800"
+                          >
+                            {showAdminPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={adminSubmitting}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50 transition-colors"
+                      >
+                        {adminSubmitting ? 'Memverifikasi...' : 'Masuk Dasbor Admin'}
                         <ArrowRight className="h-4 w-4" />
                       </button>
                     </form>

@@ -24,6 +24,7 @@ interface StaticDbState {
   resep: Resep[];
   pooling: PoolingOrderRecord[];
   authAccounts?: StaticAuthAccount[];
+  adminClaimed?: StaticAuthAccount | null;
   poSecretHex?: string;
 }
 
@@ -512,6 +513,46 @@ export async function handleStaticFallbackRequest(
     return { ok: true, status: 200, user };
   }
 
+  const hashStaticPassword = async (password: string): Promise<string> => {
+    const saltBytes = new Uint8Array(16);
+    crypto.getRandomValues(saltBytes);
+    const saltHex = Array.from(saltBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    const hashHex = Array.from(new Uint8Array(derivedBits), (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${saltHex}:${hashHex}`;
+  };
+
+  const verifyStaticPassword = async (password: string, stored: string): Promise<boolean> => {
+    const [saltHex, expectedHash] = stored.split(':');
+    if (!saltHex || !expectedHash) return false;
+    const saltBytes = new Uint8Array((saltHex.match(/.{1,2}/g) ?? []).map((b) => parseInt(b, 16)));
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    const actualHash = Array.from(new Uint8Array(derivedBits), (b) => b.toString(16).padStart(2, '0')).join('');
+    return actualHash === expectedHash;
+  };
+
   if (path === '/api/auth/register' && method === 'POST') {
     const nama = typeof body.nama === 'string' ? body.nama.trim() : '';
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -538,23 +579,7 @@ export async function handleStaticFallbackRequest(
       return { ok: false, status: 409, message: 'Email ini sudah terdaftar. Silakan masuk menggunakan kata sandi Anda.' };
     }
 
-    const saltBytes = new Uint8Array(16);
-    crypto.getRandomValues(saltBytes);
-    const saltHex = Array.from(saltBytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    const keyMaterial = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(password),
-      'PBKDF2',
-      false,
-      ['deriveBits']
-    );
-    const derivedBits = await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
-      keyMaterial,
-      256
-    );
-    const hashHex = Array.from(new Uint8Array(derivedBits), (b) => b.toString(16).padStart(2, '0')).join('');
-
+    const passwordHash = await hashStaticPassword(password);
     const cleanWa = whatsapp.replace(/\D/g, '');
     const user: User = {
       id: `${role}-${Math.random().toString(36).slice(2, 8)}`,
@@ -565,7 +590,7 @@ export async function handleStaticFallbackRequest(
       tagline: role === 'umkm' ? 'Akun UMKM Terdaftar' : 'Supplier Lokal Terdaftar',
     };
     db.users.push(user);
-    db.authAccounts = [...accounts, { email, passwordHash: `${saltHex}:${hashHex}`, userId: user.id }];
+    db.authAccounts = [...accounts, { email, passwordHash, userId: user.id }];
     saveStaticDb(db);
     setCurrentStaticUser(user.id);
     return { ok: true, status: 201, message: 'Pendaftaran akun berhasil.', user };
@@ -580,26 +605,7 @@ export async function handleStaticFallbackRequest(
 
     const accounts = db.authAccounts ?? [];
     const acc = accounts.find((a) => a.email === email);
-    if (!acc) {
-      return { ok: false, status: 401, message: 'Email atau kata sandi salah. Silakan periksa kembali.' };
-    }
-
-    const [saltHex, expectedHash] = acc.passwordHash.split(':');
-    const saltBytes = new Uint8Array((saltHex.match(/.{1,2}/g) ?? []).map((b) => parseInt(b, 16)));
-    const keyMaterial = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(password),
-      'PBKDF2',
-      false,
-      ['deriveBits']
-    );
-    const derivedBits = await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
-      keyMaterial,
-      256
-    );
-    const actualHash = Array.from(new Uint8Array(derivedBits), (b) => b.toString(16).padStart(2, '0')).join('');
-    if (actualHash !== expectedHash) {
+    if (!acc || !(await verifyStaticPassword(password, acc.passwordHash))) {
       return { ok: false, status: 401, message: 'Email atau kata sandi salah. Silakan periksa kembali.' };
     }
 
@@ -609,6 +615,80 @@ export async function handleStaticFallbackRequest(
     }
     setCurrentStaticUser(user.id);
     return { ok: true, status: 200, user };
+  }
+
+  if (path === '/api/auth/admin-status' && method === 'GET') {
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        envConfigured: false,
+        claimed: Boolean(db.adminClaimed),
+      },
+    };
+  }
+
+  if (path === '/api/auth/admin-claim' && method === 'POST') {
+    if (db.adminClaimed) {
+      return { ok: false, status: 409, message: 'Akses Admin sudah diaktifkan sebelumnya.' };
+    }
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const nama = typeof body.nama === 'string' ? body.nama.trim() : '';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { ok: false, status: 400, message: 'Format email Admin tidak valid.' };
+    }
+    if (password.length < 8 || password.length > 128) {
+      return { ok: false, status: 400, message: 'Kata sandi Admin wajib minimal 8 karakter.' };
+    }
+    const accounts = db.authAccounts ?? [];
+    if (accounts.some((a) => a.email === email)) {
+      return { ok: false, status: 409, message: 'Email tersebut sudah terdaftar pada akun lain.' };
+    }
+
+    const adminUser = db.users.find((u) => u.id === 'admin-1');
+    if (!adminUser) {
+      return { ok: false, status: 500, message: 'Profil Admin tidak ditemukan.' };
+    }
+    if (nama && nama.length >= 2) {
+      adminUser.nama = nama.slice(0, 60);
+    }
+
+    const record: StaticAuthAccount = {
+      email,
+      passwordHash: await hashStaticPassword(password),
+      userId: adminUser.id,
+    };
+    db.adminClaimed = record;
+    db.authAccounts = [...accounts, record];
+    saveStaticDb(db);
+    setCurrentStaticUser(adminUser.id);
+    return { ok: true, status: 201, message: 'Akun Admin berhasil diaktifkan.', user: adminUser };
+  }
+
+  if (path === '/api/auth/admin-login' && method === 'POST') {
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!password) {
+      return { ok: false, status: 400, message: 'Kata sandi / passcode Admin wajib diisi.' };
+    }
+    const claimed = db.adminClaimed;
+    if (!claimed) {
+      return { ok: false, status: 401, message: 'Akses Admin belum diaktifkan.' };
+    }
+    if (email && email !== claimed.email) {
+      return { ok: false, status: 401, message: 'Email atau kata sandi Admin tidak sesuai.' };
+    }
+    if (!(await verifyStaticPassword(password, claimed.passwordHash))) {
+      return { ok: false, status: 401, message: 'Email atau kata sandi Admin tidak sesuai.' };
+    }
+    const adminUser = db.users.find((u) => u.id === claimed.userId);
+    if (!adminUser) {
+      return { ok: false, status: 401, message: 'Akun Admin tidak ditemukan.' };
+    }
+    setCurrentStaticUser(adminUser.id);
+    return { ok: true, status: 200, user: adminUser };
   }
 
   if (path === '/api/auth/logout' && method === 'POST') {

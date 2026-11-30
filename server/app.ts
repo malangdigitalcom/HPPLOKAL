@@ -32,8 +32,11 @@ import {
 } from './services/resep.service';
 import {
   authenticateAccountWithPassword,
+  authenticateAdmin,
+  claimFirstRunAdmin,
   findOrCreateCustomUser,
   findUserById,
+  getAdminAuthStatus,
   listUsersPublic,
   registerAccountWithPassword,
 } from './store/mock-db';
@@ -402,6 +405,101 @@ export function createApiApp(options: ApiAppOptions = {}) {
         ok: false,
         status: 401,
         message: 'Email atau kata sandi salah. Silakan periksa kembali.',
+      });
+      return;
+    }
+
+    const token = createSessionToken(user);
+    setSessionCookie(req, res, token);
+
+    res.json({
+      ok: true,
+      status: 200,
+      user,
+    });
+  });
+
+  // Public: inspect whether server Admin passcode is configured or already claimed
+  app.get('/api/auth/admin-status', (_req, res) => {
+    res.json({
+      ok: true,
+      status: 200,
+      data: getAdminAuthStatus(),
+    });
+  });
+
+  // Public (one-time bootstrap): claim first-run Admin password when ADMIN_PASSCODE is unset
+  app.post('/api/auth/admin-claim', authLimiter, async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const nama = typeof req.body?.nama === 'string' ? req.body.nama.trim() : '';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Format email Admin tidak valid.',
+      });
+      return;
+    }
+
+    if (password.length < 8 || password.length > 128) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Kata sandi Admin wajib minimal 8 karakter.',
+      });
+      return;
+    }
+
+    const claimed = await claimFirstRunAdmin({ email, password, nama });
+    if (!claimed.ok) {
+      res.status(claimed.status).json({
+        ok: false,
+        status: claimed.status,
+        message: claimed.message,
+      });
+      return;
+    }
+
+    const token = createSessionToken(claimed.user);
+    setSessionCookie(req, res, token);
+
+    res.status(201).json({
+      ok: true,
+      status: 201,
+      message: 'Akun Admin berhasil diaktifkan.',
+      user: claimed.user,
+    });
+  });
+
+  // Public: Admin login via ADMIN_PASSCODE env or claimed Admin password
+  app.post('/api/auth/admin-login', authLimiter, async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!password) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Kata sandi / passcode Admin wajib diisi.',
+      });
+      return;
+    }
+
+    const user = await authenticateAdmin({ email: email || undefined, password });
+    if (!user) {
+      recordSecurityViolation({
+        userId: email ? email.slice(0, 60) : 'admin-login',
+        role: 'anonim',
+        aksi: 'POST /api/auth/admin-login',
+        alasan: 'Percobaan masuk Admin dengan kredensial tidak valid',
+        httpStatus: 401,
+      });
+      res.status(401).json({
+        ok: false,
+        status: 401,
+        message: 'Email atau kata sandi Admin tidak sesuai.',
       });
       return;
     }

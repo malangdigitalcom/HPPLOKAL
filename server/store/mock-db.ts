@@ -25,6 +25,7 @@ export interface MockDatabase {
   pooling: PoolingOrderRecord[];
   securityLogs: SecurityLogEntry[];
   authAccounts: AuthAccount[];
+  adminClaimed: AuthAccount | null;
 }
 
 function createInitialDb(): MockDatabase {
@@ -341,6 +342,7 @@ function createInitialDb(): MockDatabase {
     pooling,
     securityLogs: [],
     authAccounts: [],
+    adminClaimed: null,
   };
 }
 
@@ -470,4 +472,94 @@ export async function authenticateAccountWithPassword(
   }
   const user = db.users.find((u) => u.id === account.userId);
   return user ? { ...user } : null;
+}
+
+function timingSafeStringMatch(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+export function getAdminAuthStatus(): { envConfigured: boolean; claimed: boolean } {
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  const db = getDb();
+  return {
+    envConfigured: Boolean(envPass),
+    claimed: Boolean(db.adminClaimed),
+  };
+}
+
+export async function claimFirstRunAdmin(params: {
+  email: string;
+  password: string;
+  nama?: string;
+}): Promise<{ ok: true; user: User } | { ok: false; status: number; message: string }> {
+  const status = getAdminAuthStatus();
+  if (status.envConfigured || status.claimed) {
+    return {
+      ok: false,
+      status: 409,
+      message: 'Akses Admin sudah diaktifkan atau dikunci oleh konfigurasi server.',
+    };
+  }
+
+  const db = getDb();
+  const normalizedEmail = params.email.trim().toLowerCase();
+  if (db.authAccounts.some((acc) => acc.email === normalizedEmail)) {
+    return {
+      ok: false,
+      status: 409,
+      message: 'Email tersebut sudah terdaftar pada akun lain.',
+    };
+  }
+
+  const adminUser = db.users.find((u) => u.id === 'admin-1');
+  if (!adminUser) {
+    return { ok: false, status: 500, message: 'Profil Admin tidak ditemukan.' };
+  }
+
+  if (params.nama && params.nama.trim().length >= 2) {
+    adminUser.nama = params.nama.trim().slice(0, 60);
+  }
+
+  const record: AuthAccount = {
+    email: normalizedEmail,
+    passwordHash: hashPassword(params.password),
+    userId: adminUser.id,
+  };
+  db.adminClaimed = record;
+  db.authAccounts.push(record);
+
+  return { ok: true, user: { ...adminUser } };
+}
+
+export async function authenticateAdmin(params: {
+  email?: string;
+  password: string;
+}): Promise<User | null> {
+  const db = getDb();
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+
+  if (envPass) {
+    if (!timingSafeStringMatch(params.password, envPass)) {
+      return null;
+    }
+    const adminUser = db.users.find((u) => u.id === 'admin-1');
+    return adminUser ? { ...adminUser } : null;
+  }
+
+  if (!db.adminClaimed) {
+    return null;
+  }
+
+  if (params.email && params.email.trim().toLowerCase() !== db.adminClaimed.email) {
+    return null;
+  }
+
+  if (!verifyPassword(params.password, db.adminClaimed.passwordHash)) {
+    return null;
+  }
+
+  const adminUser = db.users.find((u) => u.id === db.adminClaimed!.userId);
+  return adminUser ? { ...adminUser } : null;
 }

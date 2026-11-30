@@ -396,6 +396,103 @@ async function runTests() {
     assert.equal(sessionRes.status, 200);
 
     console.log('✓ Unit test Sign Up & Login email/kata sandi (scrypt + anti-admin-signup) lolos.');
+
+    // 6. Admin First-Run Claim, Lock (409), Login & ADMIN_PASSCODE Override Tests
+    const statusInitialRes = await fetch(`${authBaseUrl}/api/auth/admin-status`);
+    assert.equal(statusInitialRes.status, 200);
+    const statusInitialJson = (await statusInitialRes.json()) as {
+      data: { envConfigured: boolean; claimed: boolean };
+    };
+    assert.equal(statusInitialJson.data.envConfigured, false);
+    assert.equal(statusInitialJson.data.claimed, false);
+
+    // First-run claim succeeds (201) and assigns admin role
+    const claimRes = await fetch(`${authBaseUrl}/api/auth/admin-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        nama: 'Admin Utama LokalHPP',
+        email: 'admin.utama@lokalhpp.id',
+        password: 'AdminPasswordKuat99',
+      }),
+    });
+    assert.equal(claimRes.status, 201);
+    const claimJson = (await claimRes.json()) as { user: { role: string } };
+    assert.equal(claimJson.user.role, 'admin');
+
+    // Second claim must be rejected (409)
+    const repeatClaimRes = await fetch(`${authBaseUrl}/api/auth/admin-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        nama: 'Attacker Admin',
+        email: 'attacker@example.com',
+        password: 'AttackerPassword99',
+      }),
+    });
+    assert.equal(repeatClaimRes.status, 409);
+
+    // Wrong admin password rejected (401)
+    const badAdminLoginRes = await fetch(`${authBaseUrl}/api/auth/admin-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        email: 'admin.utama@lokalhpp.id',
+        password: 'WrongAdminPassword',
+      }),
+    });
+    assert.equal(badAdminLoginRes.status, 401);
+
+    // Valid claimed admin login succeeds (200)
+    const goodAdminLoginRes = await fetch(`${authBaseUrl}/api/auth/admin-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        email: 'admin.utama@lokalhpp.id',
+        password: 'AdminPasswordKuat99',
+      }),
+    });
+    assert.equal(goodAdminLoginRes.status, 200);
+    const adminLoginCookie = (goodAdminLoginRes.headers.get('set-cookie') ?? '').split(';')[0];
+    const adminSessionRes = await fetch(`${authBaseUrl}/api/auth/session`, {
+      headers: { Cookie: adminLoginCookie },
+    });
+    assert.equal(adminSessionRes.status, 200);
+    const adminSessionJson = (await adminSessionRes.json()) as { user: { role: string } };
+    assert.equal(adminSessionJson.user.role, 'admin');
+
+    // ADMIN_PASSCODE env override takes precedence and blocks claimed fallback
+    const prevPasscode = process.env.ADMIN_PASSCODE;
+    process.env.ADMIN_PASSCODE = 'PasscodeSuperRahasia2026';
+    try {
+      const envStatusRes = await fetch(`${authBaseUrl}/api/auth/admin-status`);
+      const envStatusJson = (await envStatusRes.json()) as {
+        data: { envConfigured: boolean; claimed: boolean };
+      };
+      assert.equal(envStatusJson.data.envConfigured, true);
+
+      const oldFallbackRes = await fetch(`${authBaseUrl}/api/auth/admin-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+        body: JSON.stringify({ password: 'AdminPasswordKuat99' }),
+      });
+      assert.equal(oldFallbackRes.status, 401);
+
+      const envPassRes = await fetch(`${authBaseUrl}/api/auth/admin-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+        body: JSON.stringify({ password: 'PasscodeSuperRahasia2026' }),
+      });
+      assert.equal(envPassRes.status, 200);
+    } finally {
+      if (prevPasscode === undefined) {
+        delete process.env.ADMIN_PASSCODE;
+      } else {
+        process.env.ADMIN_PASSCODE = prevPasscode;
+      }
+    }
+
+    console.log('✓ Unit test aktivasi & login Admin (first-run claim lock + ADMIN_PASSCODE override) lolos.');
   } finally {
     await new Promise<void>((resolve) => authServer.close(() => resolve()));
   }

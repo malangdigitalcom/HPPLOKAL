@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { AdminLoginPage } from './pages/AdminLoginPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { SimulationLoginPage } from './pages/SimulationLoginPage';
@@ -15,6 +16,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/adminlogin" element={<AdminLoginPage />} />
           <Route path="/loginsimulasi" element={<SimulationLoginPage />} />
           <Route path="/verifikasi" element={<VerifyPoPage />} />
           <Route path="/dashboard/admin" element={<AdminDashboard />} />

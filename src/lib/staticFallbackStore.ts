@@ -472,7 +472,7 @@ export async function handleStaticFallbackRequest(
       return {
         ok: false,
         status: 403,
-        message: 'Akses Admin dilindungi kata sandi. Silakan masuk melalui tab Akses Admin di /login.',
+        message: 'Akses Admin dilindungi kata sandi dan tidak tersedia di mode simulasi.',
       };
     }
     setCurrentStaticUser(user.id);

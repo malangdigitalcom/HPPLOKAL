@@ -1,0 +1,6 @@
+{
+  "name": "LokalHPP",
+  "description": "Kalkulator HPP privat untuk UMKM Ekraf dan agregasi belanja grosir supplier lokal dengan otorisasi ketat dan PO bertanda tangan kriptografis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

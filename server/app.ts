@@ -6,12 +6,17 @@ import {
   createSessionToken,
   getSessionFromRequest,
   parseCookieHeader,
+  revokeSessionFromRequest,
   SESSION_COOKIE_NAME,
   setSessionCookie,
 } from './auth/session';
 import { verifyPurchaseOrder } from './crypto/po-signature';
 import { listSecurityLogs, recordSecurityViolation } from './security/log';
-import { isValidResourceId, rejectDangerousKeys } from './security/sanitize';
+import {
+  enforceJsonContentType,
+  isValidResourceId,
+  rejectDangerousKeys,
+} from './security/sanitize';
 import {
   approveKatalog,
   createKatalog,
@@ -52,8 +57,20 @@ declare global {
 
 export interface ApiAppOptions {
   authRateLimitMax?: number;
+  adminRateLimitMax?: number;
   mutationRateLimitMax?: number;
   verifyRateLimitMax?: number;
+  readRateLimitMax?: number;
+}
+
+function isStrongPassword(password: string): boolean {
+  return (
+    typeof password === 'string' &&
+    password.length >= 8 &&
+    password.length <= 128 &&
+    /[a-zA-Z]/.test(password) &&
+    /\d/.test(password)
+  );
 }
 
 function getExpectedHosts(req: Request): string[] {
@@ -84,6 +101,24 @@ function verifySameOrigin(req: Request, res: Response, next: NextFunction): void
   const method = req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
     next();
+    return;
+  }
+
+  // Block explicit cross-site Fetch Metadata requests immediately
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (typeof secFetchSite === 'string' && secFetchSite.toLowerCase() === 'cross-site') {
+    recordSecurityViolation({
+      userId: 'cross-site-fetch',
+      role: 'anonim',
+      aksi: `${req.method} ${req.path}`,
+      alasan: 'Permintaan cross-site diblokir oleh Fetch Metadata guard',
+      httpStatus: 403,
+    });
+    res.status(403).json({
+      ok: false,
+      status: 403,
+      message: 'Permintaan lintas situs tidak diizinkan.',
+    });
     return;
   }
 
@@ -171,7 +206,7 @@ async function requireAuth(req: Request, res: Response, next: NextFunction): Pro
         userId: 'tampered-cookie',
         role: 'anonim',
         aksi: `${req.method} ${req.originalUrl}`,
-        alasan: 'Cookie sesi tidak valid atau signature telah dimodifikasi',
+        alasan: 'Cookie sesi tidak valid, telah dicabut, atau signature dimodifikasi',
         httpStatus: 401,
       });
     }
@@ -179,7 +214,7 @@ async function requireAuth(req: Request, res: Response, next: NextFunction): Pro
       ok: false,
       status: 401,
       message: hasRawCookie
-        ? 'Sesi tidak sah atau cookie telah diubah. Silakan masuk kembali.'
+        ? 'Sesi tidak sah atau sudah kedaluwarsa. Silakan masuk kembali.'
         : 'Autentikasi diperlukan. Silakan masuk terlebih dahulu.',
     });
     return;
@@ -207,6 +242,7 @@ function validateIdParam(paramName: string) {
 export function createApiApp(options: ApiAppOptions = {}) {
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
 
   // Security headers (iframe-compatible for AI Studio preview: frameguard & CSP disabled for Vite dev)
   app.use(
@@ -214,21 +250,62 @@ export function createApiApp(options: ApiAppOptions = {}) {
       frameguard: false,
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'same-origin' },
+      permittedCrossDomainPolicies: { permittedPolicies: 'none' },
+      dnsPrefetchControl: { allow: false },
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     })
   );
 
   app.use((_req, res, next) => {
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
+    );
     next();
   });
 
   app.use('/api', (_req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     next();
   });
 
-  app.use(express.json({ limit: '256kb' }));
+  app.use('/api', enforceJsonContentType);
+  app.use(express.json({ limit: '64kb', strict: true }));
+
+  // Handle malformed JSON / oversized body cleanly without leaking stack traces
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (err && typeof err === 'object' && 'type' in err) {
+      const errType = (err as { type?: string }).type;
+      if (errType === 'entity.too.large') {
+        recordSecurityViolation({
+          userId: 'payload-limit',
+          role: 'anonim',
+          aksi: `${req.method} ${req.path}`,
+          alasan: 'Ukuran payload JSON melebihi batas 64KB',
+          httpStatus: 413,
+        });
+        res.status(413).json({
+          ok: false,
+          status: 413,
+          message: 'Ukuran payload permintaan melebihi batas maksimal.',
+        });
+        return;
+      }
+      if (errType === 'entity.parse.failed') {
+        res.status(400).json({
+          ok: false,
+          status: 400,
+          message: 'Format body JSON tidak valid.',
+        });
+        return;
+      }
+    }
+    next(err);
+  });
+
   app.use('/api', rejectDangerousKeys);
   app.use('/api', verifySameOrigin);
 
@@ -247,12 +324,29 @@ export function createApiApp(options: ApiAppOptions = {}) {
     });
   };
 
+  const apiReadLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    max: options.readRateLimitMax ?? 300,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    skip: (req) => !['GET', 'HEAD'].includes(req.method.toUpperCase()),
+    handler: createRateHandler('pembacaan API'),
+  });
+
   const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: options.authRateLimitMax ?? 60,
+    max: options.authRateLimitMax ?? 30,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler: createRateHandler('autentikasi'),
+  });
+
+  const adminAuthLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: options.adminRateLimitMax ?? 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: createRateHandler('autentikasi Admin'),
   });
 
   const mutationLimiter = rateLimit({
@@ -272,15 +366,22 @@ export function createApiApp(options: ApiAppOptions = {}) {
     handler: createRateHandler('verifikasi PO'),
   });
 
+  app.use('/api', apiReadLimiter);
   app.use('/api', mutationLimiter);
 
-  // Public: list available demo accounts (no sensitive data)
+  const isAdminDemoLocked = () => {
+    const status = getAdminAuthStatus();
+    return status.envConfigured || status.claimed || process.env.NODE_ENV === 'production';
+  };
+
+  // Public: list available demo accounts (omits Admin demo accounts once Admin lock/prod is active)
   app.get('/api/auth/demo-users', async (_req, res) => {
     const users = await listUsersPublic();
-    res.json({ ok: true, users });
+    const filtered = isAdminDemoLocked() ? users.filter((u) => u.role !== 'admin') : users;
+    res.json({ ok: true, users: filtered });
   });
 
-  // Public: login with registered demo account ID
+  // Public: simulation login with registered demo account ID (blocks Admin once locked/prod)
   app.post('/api/auth/login', authLimiter, async (req, res) => {
     const demoUserId = typeof req.body?.demoUserId === 'string' ? req.body.demoUserId.trim() : '';
     const user = await findUserById(demoUserId);
@@ -290,6 +391,22 @@ export function createApiApp(options: ApiAppOptions = {}) {
         ok: false,
         status: 400,
         message: 'Akun demo tidak ditemukan di sistem.',
+      });
+      return;
+    }
+
+    if (user.role === 'admin' && isAdminDemoLocked()) {
+      recordSecurityViolation({
+        userId: demoUserId,
+        role: 'anonim',
+        aksi: 'POST /api/auth/login',
+        alasan: 'Percobaan bypass masuk Admin tanpa sandi melalui mode simulasi',
+        httpStatus: 403,
+      });
+      res.status(403).json({
+        ok: false,
+        status: 403,
+        message: 'Akses Admin dilindungi kata sandi. Silakan masuk melalui tab Akses Admin di /login.',
       });
       return;
     }
@@ -331,11 +448,11 @@ export function createApiApp(options: ApiAppOptions = {}) {
       return;
     }
 
-    if (password.length < 8 || password.length > 128) {
+    if (!isStrongPassword(password)) {
       res.status(400).json({
         ok: false,
         status: 400,
-        message: 'Kata sandi wajib diisi minimal 8 karakter.',
+        message: 'Kata sandi wajib 8–128 karakter dan mengandung kombinasi huruf serta angka.',
       });
       return;
     }
@@ -354,7 +471,7 @@ export function createApiApp(options: ApiAppOptions = {}) {
       password,
       nama,
       role,
-      kota: kota || 'Indonesia',
+      kota: kota.slice(0, 40) || 'Indonesia',
       whatsapp: role === 'supplier' ? whatsapp : undefined,
     });
 
@@ -383,11 +500,11 @@ export function createApiApp(options: ApiAppOptions = {}) {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!email || !password) {
+    if (!email || !password || email.length > 160 || password.length > 128) {
       res.status(400).json({
         ok: false,
         status: 400,
-        message: 'Email dan kata sandi wajib diisi.',
+        message: 'Email dan kata sandi wajib diisi dengan format valid.',
       });
       return;
     }
@@ -429,7 +546,7 @@ export function createApiApp(options: ApiAppOptions = {}) {
   });
 
   // Public (one-time bootstrap): claim first-run Admin password when ADMIN_PASSCODE is unset
-  app.post('/api/auth/admin-claim', authLimiter, async (req, res) => {
+  app.post('/api/auth/admin-claim', adminAuthLimiter, async (req, res) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const nama = typeof req.body?.nama === 'string' ? req.body.nama.trim() : '';
@@ -443,11 +560,11 @@ export function createApiApp(options: ApiAppOptions = {}) {
       return;
     }
 
-    if (password.length < 8 || password.length > 128) {
+    if (!isStrongPassword(password)) {
       res.status(400).json({
         ok: false,
         status: 400,
-        message: 'Kata sandi Admin wajib minimal 8 karakter.',
+        message: 'Kata sandi Admin wajib 8–128 karakter dan mengandung kombinasi huruf serta angka.',
       });
       return;
     }
@@ -474,11 +591,11 @@ export function createApiApp(options: ApiAppOptions = {}) {
   });
 
   // Public: Admin login via ADMIN_PASSCODE env or claimed Admin password
-  app.post('/api/auth/admin-login', authLimiter, async (req, res) => {
+  app.post('/api/auth/admin-login', adminAuthLimiter, async (req, res) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!password) {
+    if (!password || password.length > 128) {
       res.status(400).json({
         ok: false,
         status: 400,
@@ -514,7 +631,7 @@ export function createApiApp(options: ApiAppOptions = {}) {
     });
   });
 
-  // Public: login or register with user's own account details
+  // Public (simulation only): create temporary UMKM/Supplier profile; Admin strictly forbidden
   app.post('/api/auth/custom-login', authLimiter, async (req, res) => {
     const nama = typeof req.body?.nama === 'string' ? req.body.nama.trim() : '';
     const role = req.body?.role;
@@ -530,11 +647,20 @@ export function createApiApp(options: ApiAppOptions = {}) {
       return;
     }
 
-    if (role !== 'umkm' && role !== 'supplier' && role !== 'admin') {
+    if (role !== 'umkm' && role !== 'supplier') {
+      if (role === 'admin') {
+        recordSecurityViolation({
+          userId: nama.slice(0, 40),
+          role: 'anonim',
+          aksi: 'POST /api/auth/custom-login',
+          alasan: 'Percobaan membuat akun Admin melalui mode simulasi tanpa kata sandi',
+          httpStatus: 403,
+        });
+      }
       res.status(400).json({
         ok: false,
         status: 400,
-        message: 'Peran harus dipilih antara UMKM, Supplier, atau Admin.',
+        message: 'Simulasi profil cepat hanya tersedia untuk peran UMKM atau Supplier.',
       });
       return;
     }
@@ -542,7 +668,7 @@ export function createApiApp(options: ApiAppOptions = {}) {
     const user = await findOrCreateCustomUser({
       nama,
       role,
-      kota: kota || 'Indonesia',
+      kota: kota.slice(0, 40) || 'Indonesia',
       whatsapp: role === 'supplier' ? whatsapp : undefined,
     });
 
@@ -556,13 +682,14 @@ export function createApiApp(options: ApiAppOptions = {}) {
     });
   });
 
-  // Logout clears signed HTTP-Only cookie
+  // Logout immediately revokes token jti on server and clears HTTP-Only cookie
   app.post('/api/auth/logout', (req, res) => {
+    revokeSessionFromRequest(req);
     clearSessionCookie(req, res);
     res.json({ ok: true, status: 200, message: 'Berhasil keluar dari sesi.' });
   });
 
-  // Session inspection (401 when unauthenticated or tampered)
+  // Session inspection (401 when unauthenticated, revoked, or tampered)
   app.get('/api/auth/session', requireAuth, (req, res) => {
     res.json({
       ok: true,
@@ -666,12 +793,12 @@ export function createApiApp(options: ApiAppOptions = {}) {
   app.post('/api/po/verify', verifyLimiter, (req, res) => {
     const body = req.body ?? {};
     const payload: PurchaseOrderPayload = {
-      idPo: typeof body.idPo === 'string' ? body.idPo.trim() : '',
-      supplierId: typeof body.supplierId === 'string' ? body.supplierId.trim() : '',
-      namaBahan: typeof body.namaBahan === 'string' ? body.namaBahan.trim() : '',
+      idPo: typeof body.idPo === 'string' ? body.idPo.trim().slice(0, 64) : '',
+      supplierId: typeof body.supplierId === 'string' ? body.supplierId.trim().slice(0, 64) : '',
+      namaBahan: typeof body.namaBahan === 'string' ? body.namaBahan.trim().slice(0, 100) : '',
       totalKg: Number(body.totalKg),
       hargaGrosirPerKg: Number(body.hargaGrosirPerKg),
-      timestamp: typeof body.timestamp === 'string' ? body.timestamp.trim() : '',
+      timestamp: typeof body.timestamp === 'string' ? body.timestamp.trim().slice(0, 64) : '',
     };
     const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
 
@@ -723,6 +850,17 @@ export function createApiApp(options: ApiAppOptions = {}) {
 
     const allLogs = await listSecurityLogs();
     res.json({ ok: true, status: 200, data: allLogs });
+  });
+
+  // Fallback generic error handler (no stack trace exposure)
+  app.use((_err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (!res.headersSent) {
+      res.status(500).json({
+        ok: false,
+        status: 500,
+        message: 'Terjadi kesalahan internal saat memproses permintaan.',
+      });
+    }
   });
 
   return app;

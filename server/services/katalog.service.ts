@@ -50,26 +50,29 @@ export async function createKatalog(
   const hargaGrosirPerKg = Number(input.hargaGrosirPerKg);
   const minKuotaKg = Number(input.minKuotaKg);
 
-  if (!namaBahan || namaBahan.length > 80) {
+  if (!namaBahan || namaBahan.length < 2 || namaBahan.length > 80) {
     return {
       ok: false,
       status: 400,
-      message: 'Nama bahan wajib diisi (maksimal 80 karakter).',
+      message: 'Nama bahan wajib diisi (2–80 karakter).',
     };
   }
 
   if (
     !Number.isInteger(hargaPasarPerKg) ||
     hargaPasarPerKg <= 0 ||
+    hargaPasarPerKg > 100_000_000 ||
     !Number.isInteger(hargaGrosirPerKg) ||
     hargaGrosirPerKg <= 0 ||
+    hargaGrosirPerKg > 100_000_000 ||
     !Number.isInteger(minKuotaKg) ||
-    minKuotaKg < 1
+    minKuotaKg < 1 ||
+    minKuotaKg > 100_000
   ) {
     return {
       ok: false,
       status: 400,
-      message: 'Harga pasar, harga grosir, dan minimal kuota harus bilangan bulat positif.',
+      message: 'Harga pasar, harga grosir, dan minimal kuota harus bilangan bulat positif dalam batas wajar.',
     };
   }
 

@@ -117,35 +117,35 @@ export async function saveResepForUser(
   const jumlahUnit = Number(input.jumlahUnit);
   const hargaJualPerUnit = Number(input.hargaJualPerUnit);
 
-  if (!namaProduk || namaProduk.length > 100) {
+  if (!namaProduk || namaProduk.length < 2 || namaProduk.length > 100) {
     return {
       ok: false,
       status: 400,
-      message: 'Nama produk wajib diisi (maksimal 100 karakter).',
+      message: 'Nama produk wajib diisi (2–100 karakter).',
     };
   }
 
-  if (!Number.isInteger(jumlahUnit) || jumlahUnit < 1) {
+  if (!Number.isInteger(jumlahUnit) || jumlahUnit < 1 || jumlahUnit > 1_000_000) {
     return {
       ok: false,
       status: 400,
-      message: 'Jumlah unit per batch harus bilangan bulat minimal 1.',
+      message: 'Jumlah unit per batch harus bilangan bulat antara 1 hingga 1.000.000.',
     };
   }
 
-  if (!Number.isInteger(hargaJualPerUnit) || hargaJualPerUnit < 0) {
+  if (!Number.isInteger(hargaJualPerUnit) || hargaJualPerUnit < 0 || hargaJualPerUnit > 100_000_000) {
     return {
       ok: false,
       status: 400,
-      message: 'Harga jual per unit harus bilangan bulat tidak negatif.',
+      message: 'Harga jual per unit harus bilangan bulat non-negatif dalam batas wajar.',
     };
   }
 
-  if (!Array.isArray(input.bahan) || input.bahan.length === 0) {
+  if (!Array.isArray(input.bahan) || input.bahan.length === 0 || input.bahan.length > 30) {
     return {
       ok: false,
       status: 400,
-      message: 'Resep harus memiliki minimal 1 bahan baku.',
+      message: 'Resep harus memiliki antara 1 hingga 30 bahan baku.',
     };
   }
 
@@ -168,16 +168,25 @@ export async function saveResepForUser(
         ? r.katalogId
         : undefined;
 
-    if (!nama || !Number.isFinite(takaranGram) || takaranGram <= 0 || !Number.isFinite(hargaEceranPerKg) || hargaEceranPerKg < 0) {
+    if (
+      !nama ||
+      nama.length > 80 ||
+      !Number.isFinite(takaranGram) ||
+      takaranGram <= 0 ||
+      takaranGram > 10_000_000 ||
+      !Number.isFinite(hargaEceranPerKg) ||
+      hargaEceranPerKg < 0 ||
+      hargaEceranPerKg > 100_000_000
+    ) {
       return {
         ok: false,
         status: 400,
-        message: 'Setiap bahan wajib memiliki nama, takaran gram > 0, dan harga eceran valid.',
+        message: 'Setiap bahan wajib memiliki nama, takaran gram > 0, dan harga eceran valid dalam batas wajar.',
       };
     }
 
     sanitizedBahan.push({
-      id: typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `b-${crypto.randomUUID().slice(0, 6)}`,
+      id: typeof r.id === 'string' && r.id.trim() ? r.id.trim().slice(0, 64) : `b-${crypto.randomUUID().slice(0, 6)}`,
       nama,
       takaranGram: Math.round(takaranGram),
       hargaEceranPerKg: Math.round(hargaEceranPerKg),

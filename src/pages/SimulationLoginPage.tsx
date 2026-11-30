@@ -148,7 +148,7 @@ export function SimulationLoginPage() {
                 Simulasi Akun Baru Tanpa Kata Sandi
               </h2>
               <p className="text-xs text-stone-500">
-                Langsung uji alur UMKM, Supplier, atau Admin dengan nama usaha buatan sendiri.
+                Langsung uji alur UMKM atau Supplier dengan nama usaha buatan sendiri.
               </p>
             </div>
           </div>
@@ -179,7 +179,6 @@ export function SimulationLoginPage() {
               >
                 <option value="umkm">UMKM / Pemilik Usaha</option>
                 <option value="supplier">Supplier Lokal</option>
-                <option value="admin">Admin Kurasi</option>
               </select>
             </div>
 

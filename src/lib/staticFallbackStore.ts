@@ -454,7 +454,12 @@ export async function handleStaticFallbackRequest(
   const DEMO_IDS = new Set(['admin-1', 'admin-2', 'sup-1', 'sup-2', 'umkm-1', 'umkm-2', 'umkm-3']);
 
   if (path === '/api/auth/demo-users' && method === 'GET') {
-    return { ok: true, status: 200, users: db.users.filter((u) => DEMO_IDS.has(u.id)) };
+    const demoUsers = db.users.filter((u) => DEMO_IDS.has(u.id));
+    return {
+      ok: true,
+      status: 200,
+      users: db.adminClaimed ? demoUsers.filter((u) => u.role !== 'admin') : demoUsers,
+    };
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
@@ -462,6 +467,13 @@ export async function handleStaticFallbackRequest(
     const user = db.users.find((u) => u.id === demoUserId);
     if (!user) {
       return { ok: false, status: 400, message: 'Akun demo tidak ditemukan di sistem.' };
+    }
+    if (user.role === 'admin' && db.adminClaimed) {
+      return {
+        ok: false,
+        status: 403,
+        message: 'Akses Admin dilindungi kata sandi. Silakan masuk melalui tab Akses Admin di /login.',
+      };
     }
     setCurrentStaticUser(user.id);
     return { ok: true, status: 200, user };
@@ -480,11 +492,11 @@ export async function handleStaticFallbackRequest(
         message: 'Nama usaha atau nama pengguna wajib diisi (2–60 karakter).',
       };
     }
-    if (role !== 'umkm' && role !== 'supplier' && role !== 'admin') {
+    if (role !== 'umkm' && role !== 'supplier') {
       return {
         ok: false,
         status: 400,
-        message: 'Peran harus dipilih antara UMKM, Supplier, atau Admin.',
+        message: 'Simulasi profil cepat hanya tersedia untuk peran UMKM atau Supplier.',
       };
     }
 
@@ -567,8 +579,17 @@ export async function handleStaticFallbackRequest(
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return { ok: false, status: 400, message: 'Format email tidak valid.' };
     }
-    if (password.length < 8 || password.length > 128) {
-      return { ok: false, status: 400, message: 'Kata sandi wajib diisi minimal 8 karakter.' };
+    if (
+      password.length < 8 ||
+      password.length > 128 ||
+      !/[a-zA-Z]/.test(password) ||
+      !/\d/.test(password)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Kata sandi wajib 8–128 karakter dan mengandung kombinasi huruf serta angka.',
+      };
     }
     if (role !== 'umkm' && role !== 'supplier') {
       return { ok: false, status: 400, message: 'Pendaftaran akun baru hanya tersedia untuk peran UMKM atau Supplier.' };
@@ -639,8 +660,17 @@ export async function handleStaticFallbackRequest(
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return { ok: false, status: 400, message: 'Format email Admin tidak valid.' };
     }
-    if (password.length < 8 || password.length > 128) {
-      return { ok: false, status: 400, message: 'Kata sandi Admin wajib minimal 8 karakter.' };
+    if (
+      password.length < 8 ||
+      password.length > 128 ||
+      !/[a-zA-Z]/.test(password) ||
+      !/\d/.test(password)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Kata sandi Admin wajib 8–128 karakter dan mengandung kombinasi huruf serta angka.',
+      };
     }
     const accounts = db.authAccounts ?? [];
     if (accounts.some((a) => a.email === email)) {

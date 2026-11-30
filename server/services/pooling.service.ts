@@ -119,11 +119,11 @@ export async function joinQuota(
   }
 
   const kg = Number(rawKg);
-  if (!Number.isInteger(kg) || kg < 1) {
+  if (!Number.isInteger(kg) || kg < 1 || kg > 100_000) {
     return {
       ok: false,
       status: 400,
-      message: 'Jumlah patungan harus berupa bilangan bulat minimal 1 kg.',
+      message: 'Jumlah patungan harus berupa bilangan bulat antara 1 hingga 100.000 kg.',
     };
   }
 

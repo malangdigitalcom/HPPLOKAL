@@ -146,8 +146,12 @@ export function LoginPage() {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (signupPassword.length < 8) {
-      setErrorMsg('Kata sandi minimal 8 karakter.');
+    if (
+      signupPassword.length < 8 ||
+      !/[a-zA-Z]/.test(signupPassword) ||
+      !/\d/.test(signupPassword)
+    ) {
+      setErrorMsg('Kata sandi minimal 8 karakter dan wajib mengandung huruf serta angka.');
       return;
     }
     if (signupPassword !== signupConfirmPassword) {
@@ -185,8 +189,12 @@ export function LoginPage() {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (adminPassword.length < 8) {
-      setErrorMsg('Kata sandi Admin minimal 8 karakter.');
+    if (
+      adminPassword.length < 8 ||
+      !/[a-zA-Z]/.test(adminPassword) ||
+      !/\d/.test(adminPassword)
+    ) {
+      setErrorMsg('Kata sandi Admin minimal 8 karakter dan wajib mengandung huruf serta angka.');
       return;
     }
     if (adminPassword !== adminConfirmPassword) {
@@ -805,9 +813,13 @@ export function LoginPage() {
                       <div className="flex items-start gap-2.5 rounded-lg border border-stone-200 bg-[#F9F8F6] p-3.5 text-xs text-stone-700">
                         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-800" />
                         <div className="leading-relaxed">
-                          {adminStatus.envConfigured
-                            ? 'Masuk menggunakan passcode Admin yang dikonfigurasi di server, atau gunakan tombol Google di bawah dengan akun karyawan Admin terdaftar.'
-                            : 'Masuk dengan email dan kata sandi Admin yang telah diaktifkan, atau gunakan tombol Google di bawah dengan akun Admin Firestore.'}
+                          {adminStatus.envConfigured ? (
+                            'Masuk menggunakan passcode Admin yang dikonfigurasi pada secret server (ADMIN_PASSCODE), atau gunakan tombol Google di bawah dengan akun karyawan Admin terdaftar.'
+                          ) : (
+                            <>
+                              Masuk dengan email dan kata sandi Admin yang telah diaktifkan. Jika lupa sandi Admin, gunakan tombol Google di bawah dengan akun <span className="font-mono">karyamawan@gmail.com</span> atau atur ulang <span className="font-mono">ADMIN_PASSCODE</span> pada Settings → Secrets server.
+                            </>
+                          )}
                         </div>
                       </div>
 

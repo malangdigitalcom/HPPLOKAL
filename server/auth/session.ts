@@ -8,6 +8,7 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
 const globalForSecret = globalThis as unknown as {
   __lokalHppSessionSecret?: string;
+  __lokalHppRevokedJtis?: Map<string, number>;
 };
 
 function getSessionSecretKey(): string {
@@ -21,7 +22,21 @@ function getSessionSecretKey(): string {
   return globalForSecret.__lokalHppSessionSecret;
 }
 
+function getRevokedJtis(): Map<string, number> {
+  if (!globalForSecret.__lokalHppRevokedJtis) {
+    globalForSecret.__lokalHppRevokedJtis = new Map();
+  }
+  const now = Date.now();
+  for (const [jti, exp] of globalForSecret.__lokalHppRevokedJtis.entries()) {
+    if (exp <= now) {
+      globalForSecret.__lokalHppRevokedJtis.delete(jti);
+    }
+  }
+  return globalForSecret.__lokalHppRevokedJtis;
+}
+
 export interface SessionPayload {
+  jti: string;
   userId: string;
   role: Role;
   exp: number;
@@ -36,6 +51,7 @@ function signPayload(encodedPayload: string): string {
 
 export function createSessionToken(user: Pick<User, 'id' | 'role'>): string {
   const payload: SessionPayload = {
+    jti: crypto.randomUUID(),
     userId: user.id,
     role: user.role,
     exp: Date.now() + SESSION_TTL_MS,
@@ -46,7 +62,7 @@ export function createSessionToken(user: Pick<User, 'id' | 'role'>): string {
 }
 
 export function verifySessionToken(token: string | undefined): SessionPayload | null {
-  if (!token || typeof token !== 'string') {
+  if (!token || typeof token !== 'string' || token.length > 2048) {
     return null;
   }
   const parts = token.split('.');
@@ -54,7 +70,7 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
     return null;
   }
   const [encodedPayload, signature] = parts;
-  if (!encodedPayload || !signature || !/^[0-9a-f]+$/i.test(signature)) {
+  if (!encodedPayload || !signature || !/^[0-9a-f]{64}$/i.test(signature)) {
     return null;
   }
 
@@ -77,6 +93,8 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
 
     if (
       !parsed ||
+      typeof parsed.jti !== 'string' ||
+      parsed.jti.length < 8 ||
       typeof parsed.userId !== 'string' ||
       (parsed.role !== 'admin' && parsed.role !== 'supplier' && parsed.role !== 'umkm') ||
       typeof parsed.exp !== 'number' ||
@@ -85,7 +103,12 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
       return null;
     }
 
+    if (getRevokedJtis().has(parsed.jti)) {
+      return null;
+    }
+
     return {
+      jti: parsed.jti,
       userId: parsed.userId,
       role: parsed.role,
       exp: parsed.exp,
@@ -95,9 +118,17 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
   }
 }
 
+export function revokeSessionFromRequest(req: Request): void {
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const payload = verifySessionToken(cookies[SESSION_COOKIE_NAME]);
+  if (payload) {
+    getRevokedJtis().set(payload.jti, payload.exp);
+  }
+}
+
 export function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
   const cookies: Record<string, string> = {};
-  if (!cookieHeader) {
+  if (!cookieHeader || cookieHeader.length > 4096) {
     return cookies;
   }
   const pairs = cookieHeader.split(';');

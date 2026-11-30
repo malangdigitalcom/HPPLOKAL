@@ -195,7 +195,8 @@ async function runTests() {
     assert.equal(loginRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(loginRes.headers.get('x-powered-by'), null);
     assert.equal(loginRes.headers.get('x-frame-options'), null);
-    assert.equal(loginRes.headers.get('cache-control'), 'no-store');
+    assert.equal(loginRes.headers.get('cache-control'), 'no-store, no-cache, must-revalidate, private');
+    assert.equal(loginRes.headers.get('cross-origin-resource-policy'), 'same-origin');
     assert.equal(loginRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
 
     const rawSetCookie = loginRes.headers.get('set-cookie') ?? '';
@@ -493,6 +494,101 @@ async function runTests() {
     }
 
     console.log('✓ Unit test aktivasi & login Admin (first-run claim lock + ADMIN_PASSCODE override) lolos.');
+
+    // 7. Maximum Request Security & Session Revocation Tests
+    // 7a. Logout must revoke session token jti immediately (replayed cookie -> 401)
+    const logoutRes = await fetch(`${authBaseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'LokalHPP', Cookie: adminLoginCookie },
+    });
+    assert.equal(logoutRes.status, 200);
+    const replayAfterLogout = await fetch(`${authBaseUrl}/api/auth/session`, {
+      headers: { Cookie: adminLoginCookie },
+    });
+    assert.equal(replayAfterLogout.status, 401, 'Cookie lama harus ditolak setelah logout');
+
+    // 7b. Non-JSON Content-Type mutation rejected with 415
+    const badContentTypeRes = await fetch(`${authBaseUrl}/api/auth/password-login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Requested-With': 'LokalHPP',
+      },
+      body: 'email=test@example.com&password=Password123',
+    });
+    assert.equal(badContentTypeRes.status, 415);
+
+    // 7c. Sec-Fetch-Site: cross-site mutation rejected with 403
+    const crossSiteRes = await fetch(`${authBaseUrl}/api/auth/password-login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Sec-Fetch-Site': 'cross-site',
+        'X-Requested-With': 'LokalHPP',
+      },
+      body: JSON.stringify({ email: 'test@example.com', password: 'Password123' }),
+    });
+    assert.equal(crossSiteRes.status, 403);
+
+    // 7d. Deeply nested JSON (> 8 levels) rejected with 400
+    let deepObj: Record<string, unknown> = { leaf: 'x' };
+    for (let i = 0; i < 11; i++) {
+      deepObj = { nested: deepObj };
+    }
+    const deepRes = await fetch(`${authBaseUrl}/api/auth/password-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify(deepObj),
+    });
+    assert.equal(deepRes.status, 400);
+
+    // 7e. HTTP Parameter Pollution (duplicate query key) rejected with 400
+    const hppRes = await fetch(`${authBaseUrl}/api/auth/admin-status?role=umkm&role=admin`);
+    assert.equal(hppRes.status, 400);
+
+    // 7f. Malformed JSON rejected cleanly with 400 (no stack trace)
+    const malformedRes = await fetch(`${authBaseUrl}/api/auth/password-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: '{"email": "broken',
+    });
+    assert.equal(malformedRes.status, 400);
+
+    // 7g. Weak password without digits rejected (400)
+    const weakPwRes = await fetch(`${authBaseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        nama: 'Usaha Baru',
+        email: 'weakpw@example.com',
+        password: 'PasswordTanpaAngka',
+        role: 'umkm',
+        kota: 'Bandung',
+      }),
+    });
+    assert.equal(weakPwRes.status, 400);
+
+    // 7h. custom-login strictly blocks role='admin' (400)
+    const customAdminRes = await fetch(`${authBaseUrl}/api/auth/custom-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({
+        nama: 'Fake Sim Admin',
+        role: 'admin',
+        kota: 'Jakarta',
+      }),
+    });
+    assert.equal(customAdminRes.status, 400);
+
+    // 7i. Passwordless /api/auth/login into admin-1 is blocked (403) once Admin is claimed
+    const adminDemoBypassRes = await fetch(`${authBaseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({ demoUserId: 'admin-1' }),
+    });
+    assert.equal(adminDemoBypassRes.status, 403);
+
+    console.log('✓ Unit test keamanan request maksimal (token revocation, Content-Type, Fetch Metadata, deep JSON, HPP, anti-bypass Admin) lolos.');
   } finally {
     await new Promise<void>((resolve) => authServer.close(() => resolve()));
   }

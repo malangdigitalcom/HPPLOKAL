@@ -27,7 +27,7 @@ import {
   listResepByOwner,
   saveResepForUser,
 } from './services/resep.service';
-import { findUserById, listUsersPublic } from './store/mock-db';
+import { findOrCreateCustomUser, findUserById, listUsersPublic } from './store/mock-db';
 import type { PurchaseOrderPayload, User } from '../shared/types';
 
 declare global {
@@ -183,6 +183,48 @@ export function createApiApp() {
       });
       return;
     }
+
+    const token = createSessionToken(user);
+    setSessionCookie(req, res, token);
+
+    res.json({
+      ok: true,
+      status: 200,
+      user,
+    });
+  });
+
+  // Public: login or register with user's own account details
+  app.post('/api/auth/custom-login', async (req, res) => {
+    const nama = typeof req.body?.nama === 'string' ? req.body.nama.trim() : '';
+    const role = req.body?.role;
+    const kota = typeof req.body?.kota === 'string' ? req.body.kota.trim() : '';
+    const whatsapp = typeof req.body?.whatsapp === 'string' ? req.body.whatsapp.trim() : '';
+
+    if (!nama || nama.length < 2 || nama.length > 60) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Nama usaha atau nama pengguna wajib diisi (2–60 karakter).',
+      });
+      return;
+    }
+
+    if (role !== 'umkm' && role !== 'supplier' && role !== 'admin') {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Peran harus dipilih antara UMKM, Supplier, atau Admin.',
+      });
+      return;
+    }
+
+    const user = await findOrCreateCustomUser({
+      nama,
+      role,
+      kota: kota || 'Indonesia',
+      whatsapp: role === 'supplier' ? whatsapp : undefined,
+    });
 
     const token = createSessionToken(user);
     setSessionCookie(req, res, token);

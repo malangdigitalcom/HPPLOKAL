@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
 import type {
   Katalog,
   PoolingOrderRecord,
   Resep,
+  Role,
   SecurityLogEntry,
   User,
 } from '../../shared/types';
@@ -220,6 +222,54 @@ export async function findUserById(userId: string): Promise<User | undefined> {
   return getDb().users.find((u) => u.id === userId);
 }
 
+const DEMO_USER_IDS = new Set([
+  'admin-1',
+  'sup-1',
+  'sup-2',
+  'umkm-1',
+  'umkm-2',
+  'umkm-3',
+]);
+
 export async function listUsersPublic(): Promise<User[]> {
-  return getDb().users.map((u) => ({ ...u }));
+  return getDb()
+    .users.filter((u) => DEMO_USER_IDS.has(u.id))
+    .map((u) => ({ ...u }));
+}
+
+export async function findOrCreateCustomUser(params: {
+  nama: string;
+  role: Role;
+  kota: string;
+  whatsapp?: string;
+}): Promise<User> {
+  const db = getDb();
+  const normalizedName = params.nama.trim().toLowerCase();
+  const existing = db.users.find(
+    (u) =>
+      !DEMO_USER_IDS.has(u.id) &&
+      u.role === params.role &&
+      u.nama.trim().toLowerCase() === normalizedName
+  );
+  if (existing) {
+    return existing;
+  }
+
+  const cleanWa = params.whatsapp ? params.whatsapp.replace(/\D/g, '') : '';
+  const created: User = {
+    id: `${params.role}-${crypto.randomUUID().slice(0, 6)}`,
+    nama: params.nama.trim(),
+    role: params.role,
+    kota: params.kota.trim() || 'Indonesia',
+    whatsapp: params.role === 'supplier' && cleanWa ? cleanWa : undefined,
+    tagline:
+      params.role === 'umkm'
+        ? 'Akun UMKM Terdaftar'
+        : params.role === 'supplier'
+          ? 'Supplier Lokal Terdaftar'
+          : 'Admin Kurasi Terdaftar',
+  };
+
+  db.users.push(created);
+  return created;
 }

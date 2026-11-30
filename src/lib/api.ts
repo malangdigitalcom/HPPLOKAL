@@ -1,3 +1,5 @@
+import { handleStaticFallbackRequest } from './staticFallbackStore';
+
 export interface ApiResponse<T = unknown> {
   ok: boolean;
   status: number;
@@ -18,26 +20,32 @@ export async function apiRequest<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, {
-    ...options,
-    credentials: 'include',
-    headers,
-  });
-
-  let parsed: Record<string, unknown> = {};
   try {
-    parsed = (await res.json()) as Record<string, unknown>;
-  } catch {
-    parsed = { ok: false, message: `Respons server tidak dapat dibaca (HTTP ${res.status})` };
-  }
+    const res = await fetch(url, {
+      ...options,
+      credentials: 'include',
+      headers,
+    });
 
-  return {
-    ok: res.ok && parsed.ok !== false,
-    status: res.status,
-    message: typeof parsed.message === 'string' ? parsed.message : undefined,
-    data: parsed.data as T | undefined,
-    user: parsed.user as T | undefined,
-    users: parsed.users as T | undefined,
-    valid: typeof parsed.valid === 'boolean' ? parsed.valid : undefined,
-  };
+    const contentType = res.headers.get('content-type') ?? '';
+    const isJson = contentType.includes('application/json');
+
+    // When deployed to static CDN hosts (e.g., Netlify), /api/* returns 404 or HTML fallback.
+    if (!isJson || res.status === 404 || res.status === 405) {
+      return (await handleStaticFallbackRequest(url, options)) as ApiResponse<T>;
+    }
+
+    const parsed = (await res.json()) as Record<string, unknown>;
+    return {
+      ok: res.ok && parsed.ok !== false,
+      status: res.status,
+      message: typeof parsed.message === 'string' ? parsed.message : undefined,
+      data: parsed.data as T | undefined,
+      user: parsed.user as T | undefined,
+      users: parsed.users as T | undefined,
+      valid: typeof parsed.valid === 'boolean' ? parsed.valid : undefined,
+    };
+  } catch {
+    return (await handleStaticFallbackRequest(url, options)) as ApiResponse<T>;
+  }
 }

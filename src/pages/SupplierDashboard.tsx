@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, FileSignature, Plus, Store } from 'lucide-react';
 import { formatRupiah } from '../../shared/hpp';
-import type { Katalog, PurchaseOrder, SupplierPoolingView } from '../../shared/types';
+import type { Katalog, PurchaseOrder, SupplierPoolingView, User } from '../../shared/types';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { apiRequest } from '../lib/api';
+import { auth } from '../lib/firebase';
+import { seedSupplierDummyKatalog } from '../lib/firestoreService';
 
 export function SupplierDashboard() {
   const [katalogList, setKatalogList] = useState<Katalog[]>([]);
@@ -71,14 +73,34 @@ export function SupplierDashboard() {
     setSubmitting(false);
   }
 
+  async function handleSeedSupplier(user: User) {
+    const res = await seedSupplierDummyKatalog(user);
+    setFeedback({ ok: res.ok, text: res.message });
+    await loadData();
+  }
+
   return (
     <DashboardLayout
       requiredRole="supplier"
       pageTitle="Katalog Grosir & Purchase Order Masuk"
       breadcrumb="Dasbor / Supplier"
     >
-      {() => (
+      {(user) => (
         <div className="space-y-6">
+          {auth.currentUser && katalogList.length === 0 && !loading && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+              <div>
+                Akun Supplier Firestore Anda belum memiliki katalog produk. Isi 2 contoh katalog bahan grosir dalam satu klik.
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSeedSupplier(user)}
+                className="rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 whitespace-nowrap"
+              >
+                Isi Contoh Katalog Supplier
+              </button>
+            </div>
+          )}
           <div className="grid gap-6 lg:grid-cols-12">
             {/* Form Tambah Katalog */}
             <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 lg:col-span-5">

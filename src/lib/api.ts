@@ -10,6 +10,7 @@ export interface ApiResponse<T = unknown> {
   user?: T;
   users?: T;
   valid?: boolean;
+  source?: 'firestore' | 'backend' | 'static';
 }
 
 const BYPASS_FIRESTORE_ROUTES = new Set([
@@ -29,7 +30,8 @@ export async function apiRequest<T = unknown>(
   await auth.authStateReady();
 
   if (auth.currentUser && !BYPASS_FIRESTORE_ROUTES.has(path)) {
-    return (await handleFirestoreApiRequest(url, options)) as ApiResponse<T>;
+    const fsRes = (await handleFirestoreApiRequest(url, options)) as ApiResponse<T>;
+    return { ...fsRes, source: 'firestore' };
   }
 
   const headers = new Headers(options.headers);
@@ -49,7 +51,8 @@ export async function apiRequest<T = unknown>(
     const isJson = contentType.includes('application/json');
 
     if (!isJson || res.status === 404 || res.status === 405) {
-      return (await handleStaticFallbackRequest(url, options)) as ApiResponse<T>;
+      const staticRes = (await handleStaticFallbackRequest(url, options)) as ApiResponse<T>;
+      return { ...staticRes, source: 'static' };
     }
 
     const parsed = (await res.json()) as Record<string, unknown>;
@@ -61,8 +64,10 @@ export async function apiRequest<T = unknown>(
       user: parsed.user as T | undefined,
       users: parsed.users as T | undefined,
       valid: typeof parsed.valid === 'boolean' ? parsed.valid : undefined,
+      source: 'backend',
     };
   } catch {
-    return (await handleStaticFallbackRequest(url, options)) as ApiResponse<T>;
+    const staticRes = (await handleStaticFallbackRequest(url, options)) as ApiResponse<T>;
+    return { ...staticRes, source: 'static' };
   }
 }

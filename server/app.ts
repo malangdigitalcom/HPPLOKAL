@@ -1,4 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
 import {
   clearSessionCookie,
   createSessionToken,
@@ -9,6 +11,7 @@ import {
 } from './auth/session';
 import { verifyPurchaseOrder } from './crypto/po-signature';
 import { listSecurityLogs, recordSecurityViolation } from './security/log';
+import { isValidResourceId, rejectDangerousKeys } from './security/sanitize';
 import {
   approveKatalog,
   createKatalog,
@@ -36,6 +39,12 @@ declare global {
       authUser?: User;
     }
   }
+}
+
+export interface ApiAppOptions {
+  authRateLimitMax?: number;
+  mutationRateLimitMax?: number;
+  verifyRateLimitMax?: number;
 }
 
 function getExpectedHosts(req: Request): string[] {
@@ -76,6 +85,13 @@ function verifySameOrigin(req: Request, res: Response, next: NextFunction): void
     try {
       const originHost = new URL(originHeader).host.toLowerCase();
       if (!expectedHosts.includes(originHost)) {
+        recordSecurityViolation({
+          userId: 'cross-origin',
+          role: 'anonim',
+          aksi: `${req.method} ${req.originalUrl}`,
+          alasan: `CSRF Origin mismatch (${originHost})`,
+          httpStatus: 403,
+        });
         res.status(403).json({
           ok: false,
           status: 403,
@@ -113,10 +129,16 @@ function verifySameOrigin(req: Request, res: Response, next: NextFunction): void
     return;
   }
 
-  // Allow public unauthenticated PO verify endpoint or login without Origin only if no cookie session is used;
-  // for cookie-authenticated mutations without Origin/Referer/custom header, reject CSRF.
+  // For cookie-authenticated mutations without Origin/Referer/custom header, reject CSRF.
   const cookies = parseCookieHeader(req.headers.cookie);
   if (cookies[SESSION_COOKIE_NAME]) {
+    recordSecurityViolation({
+      userId: 'csrf-cookie',
+      role: 'anonim',
+      aksi: `${req.method} ${req.originalUrl}`,
+      alasan: 'Mutasi cookie tanpa header Origin/Referer/X-Requested-With',
+      httpStatus: 403,
+    });
     res.status(403).json({
       ok: false,
       status: 403,
@@ -158,11 +180,90 @@ async function requireAuth(req: Request, res: Response, next: NextFunction): Pro
   next();
 }
 
-export function createApiApp() {
+function validateIdParam(paramName: string) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const val = String(req.params[paramName] ?? '');
+    if (!isValidResourceId(val)) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        message: 'Format ID parameter tidak valid.',
+      });
+      return;
+    }
+    next();
+  };
+}
+
+export function createApiApp(options: ApiAppOptions = {}) {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Security headers (iframe-compatible for AI Studio preview: frameguard & CSP disabled for Vite dev)
+  app.use(
+    helmet({
+      frameguard: false,
+      contentSecurityPolicy: false,
+      crossOriginEmbedderPolicy: false,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    })
+  );
+
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
   app.use(express.json({ limit: '256kb' }));
+  app.use('/api', rejectDangerousKeys);
   app.use('/api', verifySameOrigin);
+
+  const createRateHandler = (label: string) => (req: Request, res: Response) => {
+    recordSecurityViolation({
+      userId: req.authUser?.id ?? 'rate-limited',
+      role: req.authUser?.role ?? 'anonim',
+      aksi: `${req.method} ${req.originalUrl}`,
+      alasan: `Batas frekuensi ${label} terlampaui`,
+      httpStatus: 429,
+    });
+    res.status(429).json({
+      ok: false,
+      status: 429,
+      message: 'Terlalu banyak permintaan dalam waktu singkat. Silakan tunggu beberapa saat.',
+    });
+  };
+
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: options.authRateLimitMax ?? 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: createRateHandler('autentikasi'),
+  });
+
+  const mutationLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    max: options.mutationRateLimitMax ?? 150,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    skip: (req) => ['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase()),
+    handler: createRateHandler('mutasi data'),
+  });
+
+  const verifyLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    max: options.verifyRateLimitMax ?? 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: createRateHandler('verifikasi PO'),
+  });
+
+  app.use('/api', mutationLimiter);
 
   // Public: list available demo accounts (no sensitive data)
   app.get('/api/auth/demo-users', async (_req, res) => {
@@ -171,7 +272,7 @@ export function createApiApp() {
   });
 
   // Public: login with registered demo account ID
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', authLimiter, async (req, res) => {
     const demoUserId = typeof req.body?.demoUserId === 'string' ? req.body.demoUserId.trim() : '';
     const user = await findUserById(demoUserId);
 
@@ -195,7 +296,7 @@ export function createApiApp() {
   });
 
   // Public: login or register with user's own account details
-  app.post('/api/auth/custom-login', async (req, res) => {
+  app.post('/api/auth/custom-login', authLimiter, async (req, res) => {
     const nama = typeof req.body?.nama === 'string' ? req.body.nama.trim() : '';
     const role = req.body?.role;
     const kota = typeof req.body?.kota === 'string' ? req.body.kota.trim() : '';
@@ -262,8 +363,7 @@ export function createApiApp() {
     res.status(result.status).json(result);
   });
 
-  // SEC-01 test endpoint & Admin approval
-  app.post('/api/katalog/:id/approve', requireAuth, async (req, res) => {
+  app.post('/api/katalog/:id/approve', requireAuth, validateIdParam('id'), async (req, res) => {
     const result = await approveKatalog(req.authUser!, String(req.params.id));
     res.status(result.status).json(result);
   });
@@ -279,7 +379,7 @@ export function createApiApp() {
     res.status(result.status).json(result);
   });
 
-  app.put('/api/resep/:id', requireAuth, async (req, res) => {
+  app.put('/api/resep/:id', requireAuth, validateIdParam('id'), async (req, res) => {
     const result = await saveResepForUser(req.authUser!, {
       ...(req.body ?? {}),
       id: String(req.params.id),
@@ -287,8 +387,7 @@ export function createApiApp() {
     res.status(result.status).json(result);
   });
 
-  // SEC-02 IDOR test endpoint
-  app.get('/api/resep/:id', requireAuth, async (req, res) => {
+  app.get('/api/resep/:id', requireAuth, validateIdParam('id'), async (req, res) => {
     const result = await getResepByIdForUser(req.authUser!, String(req.params.id));
     res.status(result.status).json(result);
   });
@@ -310,23 +409,33 @@ export function createApiApp() {
     res.json({ ok: true, status: 200, data });
   });
 
-  app.post('/api/pooling/:katalogId/join', requireAuth, async (req, res) => {
-    const result = await joinQuota(
-      req.authUser!,
-      String(req.params.katalogId),
-      req.body?.kg
-    );
-    res.status(result.status).json(result);
-  });
+  app.post(
+    '/api/pooling/:katalogId/join',
+    requireAuth,
+    validateIdParam('katalogId'),
+    async (req, res) => {
+      const result = await joinQuota(
+        req.authUser!,
+        String(req.params.katalogId),
+        req.body?.kg
+      );
+      res.status(result.status).json(result);
+    }
+  );
 
-  app.post('/api/pooling/:katalogId/issue-po', requireAuth, async (req, res) => {
-    const result = await issuePurchaseOrder(
-      req.authUser!,
-      String(req.params.katalogId),
-      req.body?.transferVerified
-    );
-    res.status(result.status).json(result);
-  });
+  app.post(
+    '/api/pooling/:katalogId/issue-po',
+    requireAuth,
+    validateIdParam('katalogId'),
+    async (req, res) => {
+      const result = await issuePurchaseOrder(
+        req.authUser!,
+        String(req.params.katalogId),
+        req.body?.transferVerified
+      );
+      res.status(result.status).json(result);
+    }
+  );
 
   // Purchase Order registry (Admin sees all, Supplier sees own, UMKM gets 403)
   app.get('/api/po', requireAuth, async (req, res) => {
@@ -334,8 +443,8 @@ export function createApiApp() {
     res.status(result.status).json(result);
   });
 
-  // SEC-03 Public PO verification endpoint
-  app.post('/api/po/verify', (req, res) => {
+  // Public PO verification endpoint
+  app.post('/api/po/verify', verifyLimiter, (req, res) => {
     const body = req.body ?? {};
     const payload: PurchaseOrderPayload = {
       idPo: typeof body.idPo === 'string' ? body.idPo.trim() : '',
@@ -374,15 +483,27 @@ export function createApiApp() {
     });
   });
 
-  // Security logs for audit & simulator panel
+  // Security logs restricted strictly to Admin
   app.get('/api/security/logs', requireAuth, async (req, res) => {
     const user = req.authUser!;
+    if (user.role !== 'admin') {
+      recordSecurityViolation({
+        userId: user.id,
+        role: user.role,
+        aksi: 'READ_SECURITY_LOGS',
+        alasan: 'Hanya Admin yang berhak mengakses log keamanan',
+        httpStatus: 403,
+      });
+      res.status(403).json({
+        ok: false,
+        status: 403,
+        message: 'Akses ditolak: Log keamanan hanya dapat diakses oleh Admin.',
+      });
+      return;
+    }
+
     const allLogs = await listSecurityLogs();
-    const visible =
-      user.role === 'admin'
-        ? allLogs
-        : allLogs.filter((entry) => entry.userId === user.id || entry.userId === 'tampered-cookie');
-    res.json({ ok: true, status: 200, data: visible });
+    res.json({ ok: true, status: 200, data: allLogs });
   });
 
   return app;

@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { calculateHpp } from '../shared/hpp';
+import { createApiApp } from '../server/app';
 import { signPurchaseOrder, verifyPurchaseOrder } from '../server/crypto/po-signature';
 import { approveKatalog } from '../server/services/katalog.service';
 import { issuePurchaseOrder, joinQuota, listPoolingForUmkm } from '../server/services/pooling.service';
-import { getResepByIdForUser } from '../server/services/resep.service';
-import { findUserById, resetDbForTesting } from '../server/store/mock-db';
+import { getResepByIdForUser, listResepByOwner } from '../server/services/resep.service';
+import { findUserById, listUsersPublic, resetDbForTesting } from '../server/store/mock-db';
 import type { Katalog, PurchaseOrderPayload } from '../shared/types';
 
 async function runTests() {
-  console.log('Menjalankan unit test LokalHPP...');
+  console.log('Menjalankan unit test & security suite LokalHPP...');
 
   // 1. HPP Pure Calculation Tests
   const sampleKatalog: Katalog[] = [
@@ -110,12 +112,20 @@ async function runTests() {
 
   console.log('✓ Unit test tanda tangan PO HMAC-SHA256 lolos.');
 
-  // 3. Business Logic, RBAC, IDOR & Acceptance Scenario Tests
+  // 3. Dummy Data Completeness & Business Logic, RBAC, IDOR & Acceptance Tests
   await resetDbForTesting();
+  const demoUsers = await listUsersPublic();
+  assert.equal(demoUsers.length, 7, 'Semua 7 akun demo (2 admin, 2 supplier, 3 UMKM) harus tersedia');
+
   const admin = (await findUserById('admin-1'))!;
   const umkm1 = (await findUserById('umkm-1'))!;
   const umkm2 = (await findUserById('umkm-2'))!;
+  const umkm3 = (await findUserById('umkm-3'))!;
   const sup1 = (await findUserById('sup-1'))!;
+
+  assert.equal((await listResepByOwner(umkm1)).data?.length, 2);
+  assert.equal((await listResepByOwner(umkm2)).data?.length, 1);
+  assert.equal((await listResepByOwner(umkm3)).data?.length, 1);
 
   // SEC-01: UMKM tries to approve katalog
   const sec01 = await approveKatalog(umkm1, 'kat-3');
@@ -160,7 +170,151 @@ async function runTests() {
   assert.equal(poDup.ok, false);
   assert.equal(poDup.status, 409);
 
-  console.log('✓ Unit test RBAC, isolasi IDOR, patungan kuota, dan penerbitan PO lolos.');
+  console.log('✓ Unit test data dummy tiap peran, RBAC, isolasi IDOR, patungan kuota, dan PO lolos.');
+
+  // 4. HTTP Security Integration Tests (Headers, NoSQL/Proto Guard, CSRF, Cookie Tamper, Rate Limit)
+  await resetDbForTesting();
+  const app = createApiApp({ authRateLimitMax: 4, mutationRateLimitMax: 50, verifyRateLimitMax: 10 });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // Login as umkm-1
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'LokalHPP',
+      },
+      body: JSON.stringify({ demoUserId: 'umkm-1' }),
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(loginRes.headers.get('x-powered-by'), null);
+    assert.equal(loginRes.headers.get('x-frame-options'), null);
+    assert.equal(loginRes.headers.get('cache-control'), 'no-store');
+    assert.equal(loginRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+
+    const rawSetCookie = loginRes.headers.get('set-cookie') ?? '';
+    const umkmCookie = rawSetCookie.split(';')[0];
+    assert.ok(umkmCookie.startsWith('lokalhpp_session='));
+
+    // Tampered cookie rejected with 401
+    const tamperRes = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: { Cookie: `${umkmCookie}deadbeef` },
+    });
+    assert.equal(tamperRes.status, 401);
+
+    // Non-admin blocked from /api/security/logs (403)
+    const secLogsUmkm = await fetch(`${baseUrl}/api/security/logs`, {
+      headers: { Cookie: umkmCookie },
+    });
+    assert.equal(secLogsUmkm.status, 403);
+
+    // Prototype pollution / NoSQL $ operator payload blocked (400)
+    const nosqlRes = await fetch(`${baseUrl}/api/resep`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'LokalHPP',
+        Cookie: umkmCookie,
+      },
+      body: JSON.stringify({ namaProduk: { $gt: '' }, jumlahUnit: 10, hargaJualPerUnit: 1000, bahan: [] }),
+    });
+    assert.equal(nosqlRes.status, 400);
+
+    const protoRes = await fetch(`${baseUrl}/api/resep`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'LokalHPP',
+        Cookie: umkmCookie,
+      },
+      body: '{"namaProduk":"Test","__proto__":{"admin":true}}',
+    });
+    assert.equal(protoRes.status, 400);
+
+    // Invalid ID parameter blocked (400)
+    const badIdRes = await fetch(`${baseUrl}/api/resep/bad$id`, {
+      headers: { Cookie: umkmCookie },
+    });
+    assert.equal(badIdRes.status, 400);
+
+    // Cross-origin CSRF mutation rejected (403)
+    const csrfRes = await fetch(`${baseUrl}/api/pooling/kat-1/join`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example.com',
+        Cookie: umkmCookie,
+      },
+      body: JSON.stringify({ kg: 1 }),
+    });
+    assert.equal(csrfRes.status, 403);
+
+    // Login as admin-1 and verify admin-only security logs + seeded PO verification
+    const adminLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'LokalHPP',
+      },
+      body: JSON.stringify({ demoUserId: 'admin-1' }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const adminCookie = (adminLoginRes.headers.get('set-cookie') ?? '').split(';')[0];
+
+    const secLogsAdmin = await fetch(`${baseUrl}/api/security/logs`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(secLogsAdmin.status, 200);
+    const secLogsJson = (await secLogsAdmin.json()) as { ok: boolean; data: unknown[] };
+    assert.ok(secLogsJson.data.length >= 4, 'Log pelanggaran keamanan harus tercatat untuk Admin');
+
+    // Verify seeded PO via /api/po and /api/po/verify
+    const poListRes = await fetch(`${baseUrl}/api/po`, {
+      headers: { Cookie: adminCookie },
+    });
+    const poListJson = (await poListRes.json()) as { data: Array<PurchaseOrderPayload & { signature: string }> };
+    assert.ok(poListJson.data.length >= 1, 'Admin harus memiliki minimal 1 PO dummy terbit');
+    const demoPo = poListJson.data[0];
+
+    const verifyValidRes = await fetch(`${baseUrl}/api/po/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify(demoPo),
+    });
+    assert.equal(verifyValidRes.status, 200);
+
+    const verifyTamperedRes = await fetch(`${baseUrl}/api/po/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({ ...demoPo, totalKg: demoPo.totalKg + 1 }),
+    });
+    assert.equal(verifyTamperedRes.status, 400);
+
+    // Rate limiting triggers 429 on auth endpoint after exceeding max=4
+    for (let i = 0; i < 2; i++) {
+      await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+        body: JSON.stringify({ demoUserId: 'umkm-1' }),
+      });
+    }
+    const rateLimitedRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LokalHPP' },
+      body: JSON.stringify({ demoUserId: 'umkm-1' }),
+    });
+    assert.equal(rateLimitedRes.status, 429);
+
+    console.log('✓ Unit test fitur keamanan HTTP lengkap (headers, NoSQL/proto guard, CSRF, RBAC logs, rate-limit, PO verify) lolos.');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 }
 
 runTests().catch((err) => {

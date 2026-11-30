@@ -2,11 +2,14 @@ import crypto from 'node:crypto';
 import type {
   Katalog,
   PoolingOrderRecord,
+  PurchaseOrder,
+  PurchaseOrderPayload,
   Resep,
   Role,
   SecurityLogEntry,
   User,
 } from '../../shared/types';
+import { signPurchaseOrder } from '../crypto/po-signature';
 
 export interface MockDatabase {
   users: User[];
@@ -26,12 +29,19 @@ function createInitialDb(): MockDatabase {
       tagline: 'Tim Kurasi & Penerbitan PO Platform',
     },
     {
+      id: 'admin-2',
+      nama: 'Sari Wulandari',
+      role: 'admin',
+      kota: 'Jakarta',
+      tagline: 'Auditor Kepatuhan & Verifikasi Transfer',
+    },
+    {
       id: 'sup-1',
       nama: 'Koperasi Kopi Nusantara',
       role: 'supplier',
       kota: 'Garut',
       whatsapp: '6281200000001',
-      tagline: 'Pemasok Biji Kopi & Kakao Terkurasi',
+      tagline: 'Pemasok Biji Kopi, Kakao & Kemasan Terkurasi',
     },
     {
       id: 'sup-2',
@@ -39,7 +49,7 @@ function createInitialDb(): MockDatabase {
       role: 'supplier',
       kota: 'Tasikmalaya',
       whatsapp: '6281200000002',
-      tagline: 'Pemasok Gula Aren Organik & Bahan Minuman',
+      tagline: 'Pemasok Gula Aren Organik, Susu & Krimer Lokal',
     },
     {
       id: 'umkm-1',
@@ -101,7 +111,49 @@ function createInitialDb(): MockDatabase {
       minKuotaKg: 25,
       status: 'approved',
     },
+    {
+      id: 'kat-5',
+      supplierId: 'sup-1',
+      namaBahan: 'Kemasan Standing Pouch Craft 250g',
+      hargaPasarPerKg: 65000,
+      hargaGrosirPerKg: 46000,
+      minKuotaKg: 60,
+      status: 'approved',
+    },
+    {
+      id: 'kat-6',
+      supplierId: 'sup-2',
+      namaBahan: 'Krimer Nabati Premium Lokal',
+      hargaPasarPerKg: 58000,
+      hargaGrosirPerKg: 42000,
+      minKuotaKg: 40,
+      status: 'approved',
+    },
+    {
+      id: 'kat-7',
+      supplierId: 'sup-1',
+      namaBahan: 'Sirup Karamel Artisan Lokal',
+      hargaPasarPerKg: 78000,
+      hargaGrosirPerKg: 56000,
+      minKuotaKg: 20,
+      status: 'pending',
+    },
   ];
+
+  const demoPoPayload: PurchaseOrderPayload = {
+    idPo: 'PO-2026-DEMO01',
+    supplierId: 'sup-2',
+    namaBahan: 'Krimer Nabati Premium Lokal',
+    totalKg: 40,
+    hargaGrosirPerKg: 42000,
+    timestamp: '2026-11-29T15:00:00.000Z',
+  };
+  const demoPo: PurchaseOrder = {
+    ...demoPoPayload,
+    supplierNama: 'Sentra Gula Aren & Susu Lokal',
+    supplierWhatsapp: '6281200000002',
+    signature: signPurchaseOrder(demoPoPayload),
+  };
 
   const pooling: PoolingOrderRecord[] = [
     {
@@ -128,6 +180,25 @@ function createInitialDb(): MockDatabase {
       kontribusi: [
         { umkmId: 'umkm-3', kg: 10, waktu: '2026-11-29T14:20:00.000Z' },
       ],
+    },
+    {
+      id: 'pool-5',
+      katalogId: 'kat-5',
+      status: 'penuh',
+      kontribusi: [
+        { umkmId: 'umkm-2', kg: 35, waktu: '2026-11-29T12:10:00.000Z' },
+        { umkmId: 'umkm-3', kg: 25, waktu: '2026-11-29T13:45:00.000Z' },
+      ],
+    },
+    {
+      id: 'pool-6',
+      katalogId: 'kat-6',
+      status: 'po_terbit',
+      kontribusi: [
+        { umkmId: 'umkm-1', kg: 20, waktu: '2026-11-29T08:40:00.000Z' },
+        { umkmId: 'umkm-2', kg: 20, waktu: '2026-11-29T10:05:00.000Z' },
+      ],
+      po: demoPo,
     },
   ];
 
@@ -163,6 +234,37 @@ function createInitialDb(): MockDatabase {
       ],
     },
     {
+      id: 'resep-4',
+      umkmId: 'umkm-1',
+      namaProduk: 'Es Cokelat Kopi Signature (Batch 80 Cup)',
+      jumlahUnit: 80,
+      hargaJualPerUnit: 22000,
+      updatedAt: '2026-11-29T10:15:00.000Z',
+      bahan: [
+        {
+          id: 'b-7',
+          nama: 'Biji Kakao Fermentasi Grade A',
+          takaranGram: 1600,
+          hargaEceranPerKg: 110000,
+          katalogId: 'kat-4',
+        },
+        {
+          id: 'b-8',
+          nama: 'Krimer Nabati Premium Lokal',
+          takaranGram: 2400,
+          hargaEceranPerKg: 58000,
+          katalogId: 'kat-6',
+        },
+        {
+          id: 'b-9',
+          nama: 'Biji Kopi Lokal',
+          takaranGram: 1200,
+          hargaEceranPerKg: 120000,
+          katalogId: 'kat-1',
+        },
+      ],
+    },
+    {
       id: 'resep-2',
       umkmId: 'umkm-2',
       namaProduk: 'Brownies Kopi Kakao Premium (Batch 40 Box)',
@@ -189,6 +291,36 @@ function createInitialDb(): MockDatabase {
           nama: 'Mentega & Tepung Kue',
           takaranGram: 6000,
           hargaEceranPerKg: 35000,
+        },
+      ],
+    },
+    {
+      id: 'resep-3',
+      umkmId: 'umkm-3',
+      namaProduk: 'Kue Lapis Aren & Kakao Klasik (Batch 25 Loyang)',
+      jumlahUnit: 25,
+      hargaJualPerUnit: 85000,
+      updatedAt: '2026-11-29T11:45:00.000Z',
+      bahan: [
+        {
+          id: 'b-10',
+          nama: 'Gula Aren Organik Bubuk',
+          takaranGram: 5000,
+          hargaEceranPerKg: 48000,
+          katalogId: 'kat-2',
+        },
+        {
+          id: 'b-11',
+          nama: 'Biji Kakao Fermentasi Grade A',
+          takaranGram: 2000,
+          hargaEceranPerKg: 110000,
+          katalogId: 'kat-4',
+        },
+        {
+          id: 'b-12',
+          nama: 'Telur, Mentega & Tepung Terigu',
+          takaranGram: 12000,
+          hargaEceranPerKg: 38000,
         },
       ],
     },
@@ -224,6 +356,7 @@ export async function findUserById(userId: string): Promise<User | undefined> {
 
 const DEMO_USER_IDS = new Set([
   'admin-1',
+  'admin-2',
   'sup-1',
   'sup-2',
   'umkm-1',

@@ -151,78 +151,289 @@ export async function seedFirestoreInitialData(adminUser: User): Promise<{
   }
 
   try {
-    const kat1Ref = doc(db, 'katalog', 'kat-1');
-    const existing = await getDoc(kat1Ref);
-    if (existing.exists()) {
-      return { ok: true, message: 'Data awal katalog sudah tersedia di Firestore.' };
+    const sampleKatalog = [
+      {
+        id: 'kat-1',
+        supplierNama: 'Koperasi Kopi Nusantara',
+        namaBahan: 'Biji Kopi Lokal',
+        hargaPasarPerKg: 120000,
+        hargaGrosirPerKg: 88000,
+        minKuotaKg: 50,
+        status: 'approved' as const,
+        poolTotalKg: 40,
+        poolStatus: 'terbuka' as const,
+      },
+      {
+        id: 'kat-2',
+        supplierNama: 'Sentra Gula Aren Lokal',
+        namaBahan: 'Gula Aren Organik Bubuk',
+        hargaPasarPerKg: 48000,
+        hargaGrosirPerKg: 34000,
+        minKuotaKg: 40,
+        status: 'approved' as const,
+        poolTotalKg: 15,
+        poolStatus: 'terbuka' as const,
+      },
+      {
+        id: 'kat-3',
+        supplierNama: 'Sentra Susu Lokal',
+        namaBahan: 'Susu Bubuk Full Cream Lokal',
+        hargaPasarPerKg: 95000,
+        hargaGrosirPerKg: 72000,
+        minKuotaKg: 30,
+        status: 'pending' as const,
+      },
+      {
+        id: 'kat-4',
+        supplierNama: 'Koperasi Kopi Nusantara',
+        namaBahan: 'Biji Kakao Fermentasi Grade A',
+        hargaPasarPerKg: 110000,
+        hargaGrosirPerKg: 82000,
+        minKuotaKg: 25,
+        status: 'approved' as const,
+        poolTotalKg: 10,
+        poolStatus: 'terbuka' as const,
+      },
+      {
+        id: 'kat-5',
+        supplierNama: 'Koperasi Kopi Nusantara',
+        namaBahan: 'Kemasan Standing Pouch Craft 250g',
+        hargaPasarPerKg: 65000,
+        hargaGrosirPerKg: 46000,
+        minKuotaKg: 60,
+        status: 'approved' as const,
+        poolTotalKg: 60,
+        poolStatus: 'penuh' as const,
+      },
+      {
+        id: 'kat-6',
+        supplierNama: 'Sentra Gula Aren Lokal',
+        namaBahan: 'Krimer Nabati Premium Lokal',
+        hargaPasarPerKg: 58000,
+        hargaGrosirPerKg: 42000,
+        minKuotaKg: 40,
+        status: 'approved' as const,
+        poolTotalKg: 40,
+        poolStatus: 'po_terbit' as const,
+      },
+      {
+        id: 'kat-7',
+        supplierNama: 'Koperasi Kopi Nusantara',
+        namaBahan: 'Sirup Karamel Artisan Lokal',
+        hargaPasarPerKg: 78000,
+        hargaGrosirPerKg: 56000,
+        minKuotaKg: 20,
+        status: 'pending' as const,
+      },
+    ];
+
+    const existingSnaps = await Promise.all(
+      sampleKatalog.map((item) => getDoc(doc(db, 'katalog', item.id)))
+    );
+    const missingItems = sampleKatalog.filter((_, idx) => !existingSnaps[idx].exists());
+
+    let seededCount = 0;
+    if (missingItems.length > 0) {
+      const batch1 = writeBatch(db);
+      for (const item of missingItems) {
+        batch1.set(doc(db, 'katalog', item.id), {
+          id: item.id,
+          supplierId: adminUser.id,
+          supplierNama: item.supplierNama,
+          namaBahan: item.namaBahan,
+          hargaPasarPerKg: item.hargaPasarPerKg,
+          hargaGrosirPerKg: item.hargaGrosirPerKg,
+          minKuotaKg: item.minKuotaKg,
+          status: item.status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        if (item.status === 'approved' && item.poolStatus !== undefined) {
+          batch1.set(doc(db, 'pooling', item.id), {
+            katalogId: item.id,
+            supplierId: adminUser.id,
+            supplierNama: item.supplierNama,
+            namaBahan: item.namaBahan,
+            hargaPasarPerKg: item.hargaPasarPerKg,
+            hargaGrosirPerKg: item.hargaGrosirPerKg,
+            minKuotaKg: item.minKuotaKg,
+            totalKg: item.poolTotalKg ?? 0,
+            status: item.poolStatus,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch1.commit();
+      seededCount += missingItems.length;
     }
 
+    // Batch 2: create sample PO only after pooling/kat-6 exists
+    const poRef = doc(db, 'purchase_orders', 'PO-2026-DEMO01');
+    const poSnap = await getDoc(poRef);
+    const pool6Snap = await getDoc(doc(db, 'pooling', 'kat-6'));
+    if (!poSnap.exists() && pool6Snap.exists() && pool6Snap.data().status === 'po_terbit') {
+      const poPayload: PurchaseOrderPayload = {
+        idPo: 'PO-2026-DEMO01',
+        supplierId: adminUser.id,
+        namaBahan: 'Krimer Nabati Premium Lokal',
+        totalKg: 40,
+        hargaGrosirPerKg: 42000,
+        timestamp: '2026-11-29T15:00:00.000Z',
+      };
+      const signature = await computeIntegritySignature(poPayload);
+      await setDoc(poRef, {
+        ...poPayload,
+        katalogId: 'kat-6',
+        supplierNama: 'Sentra Gula Aren Lokal',
+        signature,
+        createdAt: serverTimestamp(),
+      });
+      seededCount += 1;
+    }
+
+    if (seededCount === 0) {
+      return { ok: true, message: 'Seluruh data contoh katalog, kuota, dan PO sudah lengkap di Firestore.' };
+    }
+    return {
+      ok: true,
+      message: 'Data contoh lengkap (katalog approved & pending, kuota terbuka/penuh, dan PO) berhasil disimpan ke Cloud Firestore.',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'katalog');
+  }
+}
+
+export async function seedUmkmDummyResep(user: User): Promise<{ ok: boolean; message: string }> {
+  if (user.role !== 'umkm') {
+    return { ok: false, message: 'Hanya akun UMKM yang dapat mengisi contoh resep.' };
+  }
+
+  try {
+    const uidPrefix = sanitizeId(user.id.slice(0, 12));
+    const samples = [
+      {
+        id: sanitizeId(`resep-${uidPrefix}-kopi`),
+        namaProduk: 'Es Kopi Susu Gula Aren (Batch 100 Cup)',
+        jumlahUnit: 100,
+        hargaJualPerUnit: 18000,
+        bahan: [
+          {
+            id: 'b-1',
+            nama: 'Biji Kopi Lokal',
+            takaranGram: 1800,
+            hargaEceranPerKg: 120000,
+            katalogId: 'kat-1',
+          },
+          {
+            id: 'b-2',
+            nama: 'Gula Aren Organik Bubuk',
+            takaranGram: 1500,
+            hargaEceranPerKg: 48000,
+            katalogId: 'kat-2',
+          },
+          {
+            id: 'b-3',
+            nama: 'Susu Cair UHT & Es Batu',
+            takaranGram: 12000,
+            hargaEceranPerKg: 21000,
+          },
+        ],
+      },
+      {
+        id: sanitizeId(`resep-${uidPrefix}-cokelat`),
+        namaProduk: 'Es Cokelat Kopi Signature (Batch 80 Cup)',
+        jumlahUnit: 80,
+        hargaJualPerUnit: 22000,
+        bahan: [
+          {
+            id: 'b-4',
+            nama: 'Biji Kakao Fermentasi Grade A',
+            takaranGram: 1600,
+            hargaEceranPerKg: 110000,
+            katalogId: 'kat-4',
+          },
+          {
+            id: 'b-5',
+            nama: 'Krimer Nabati Premium Lokal',
+            takaranGram: 2400,
+            hargaEceranPerKg: 58000,
+            katalogId: 'kat-6',
+          },
+          {
+            id: 'b-6',
+            nama: 'Biji Kopi Lokal',
+            takaranGram: 1200,
+            hargaEceranPerKg: 120000,
+            katalogId: 'kat-1',
+          },
+        ],
+      },
+    ];
+
     const batch = writeBatch(db);
-    batch.set(doc(db, 'katalog', 'kat-1'), {
-      id: 'kat-1',
-      supplierId: adminUser.id,
-      supplierNama: 'Koperasi Kopi Nusantara',
-      namaBahan: 'Biji Kopi Lokal',
-      hargaPasarPerKg: 120000,
-      hargaGrosirPerKg: 88000,
-      minKuotaKg: 50,
-      status: 'approved',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'pooling', 'kat-1'), {
-      katalogId: 'kat-1',
-      supplierId: adminUser.id,
-      supplierNama: 'Koperasi Kopi Nusantara',
-      namaBahan: 'Biji Kopi Lokal',
-      hargaPasarPerKg: 120000,
-      hargaGrosirPerKg: 88000,
-      minKuotaKg: 50,
-      totalKg: 40,
-      status: 'terbuka',
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'katalog', 'kat-2'), {
-      id: 'kat-2',
-      supplierId: adminUser.id,
-      supplierNama: 'Sentra Gula Aren Lokal',
-      namaBahan: 'Gula Aren Organik Bubuk',
-      hargaPasarPerKg: 48000,
-      hargaGrosirPerKg: 34000,
-      minKuotaKg: 40,
-      status: 'approved',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'pooling', 'kat-2'), {
-      katalogId: 'kat-2',
-      supplierId: adminUser.id,
-      supplierNama: 'Sentra Gula Aren Lokal',
-      namaBahan: 'Gula Aren Organik Bubuk',
-      hargaPasarPerKg: 48000,
-      hargaGrosirPerKg: 34000,
-      minKuotaKg: 40,
-      totalKg: 15,
-      status: 'terbuka',
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'katalog', 'kat-3'), {
-      id: 'kat-3',
-      supplierId: adminUser.id,
-      supplierNama: 'Sentra Susu Lokal',
-      namaBahan: 'Susu Bubuk Full Cream Lokal',
-      hargaPasarPerKg: 95000,
-      hargaGrosirPerKg: 72000,
-      minKuotaKg: 30,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
+    for (const item of samples) {
+      batch.set(doc(db, 'resep', item.id), {
+        id: item.id,
+        umkmId: user.id,
+        namaProduk: item.namaProduk,
+        jumlahUnit: item.jumlahUnit,
+        hargaJualPerUnit: item.hargaJualPerUnit,
+        bahan: item.bahan,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     await batch.commit();
-    return { ok: true, message: 'Data contoh awal berhasil disimpan ke Cloud Firestore.' };
+    return { ok: true, message: '2 contoh resep UMKM berhasil disimpan ke Cloud Firestore.' };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'resep');
+  }
+}
+
+export async function seedSupplierDummyKatalog(user: User): Promise<{ ok: boolean; message: string }> {
+  if (user.role !== 'supplier') {
+    return { ok: false, message: 'Hanya akun Supplier yang dapat mengisi contoh katalog.' };
+  }
+
+  try {
+    const uidPrefix = sanitizeId(user.id.slice(0, 12));
+    const samples = [
+      {
+        id: sanitizeId(`kat-${uidPrefix}-mocaf`),
+        namaBahan: 'Tepung Mocaf Lokal Organik',
+        hargaPasarPerKg: 32000,
+        hargaGrosirPerKg: 23000,
+        minKuotaKg: 50,
+      },
+      {
+        id: sanitizeId(`kat-${uidPrefix}-vanila`),
+        namaBahan: 'Pasta Vanila Nusantara Grade A',
+        hargaPasarPerKg: 145000,
+        hargaGrosirPerKg: 112000,
+        minKuotaKg: 20,
+      },
+    ];
+
+    const batch = writeBatch(db);
+    for (const item of samples) {
+      batch.set(doc(db, 'katalog', item.id), {
+        id: item.id,
+        supplierId: user.id,
+        supplierNama: user.nama.slice(0, 60),
+        namaBahan: item.namaBahan,
+        hargaPasarPerKg: item.hargaPasarPerKg,
+        hargaGrosirPerKg: item.hargaGrosirPerKg,
+        minKuotaKg: item.minKuotaKg,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return {
+      ok: true,
+      message: '2 contoh katalog supplier berhasil diajukan ke Firestore (menunggu kurasi Admin).',
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'katalog');
   }
@@ -451,8 +662,8 @@ export async function handleFirestoreApiRequest(
 
     const sanitizedBahan: BahanResep[] = rawBahan.map((b) => ({
       id: String(b.id || `b-${Math.random().toString(36).slice(2, 7)}`),
-      nama: String(b.nama || 'Bahan').trim().slice(0, 80),
-      takaranGram: Math.max(0, Math.round(Number(b.takaranGram) || 0)),
+      nama: String(b.nama || 'Bahan').trim().slice(0, 80) || 'Bahan',
+      takaranGram: Math.max(1, Math.round(Number(b.takaranGram) || 1)),
       hargaEceranPerKg: Math.max(0, Math.round(Number(b.hargaEceranPerKg) || 0)),
       ...(b.katalogId ? { katalogId: String(b.katalogId) } : {}),
     }));
@@ -540,6 +751,26 @@ export async function handleFirestoreApiRequest(
       }
 
       if (user.role === 'supplier') {
+        const poSnap = await getDocs(
+          query(collection(db, 'purchase_orders'), where('supplierId', '==', user.id))
+        );
+        const poByKatalog = new Map<string, PurchaseOrder>();
+        for (const d of poSnap.docs) {
+          const x = d.data();
+          if (typeof x.katalogId === 'string') {
+            poByKatalog.set(x.katalogId, {
+              idPo: String(x.idPo),
+              supplierId: String(x.supplierId),
+              supplierNama: String(x.supplierNama),
+              supplierWhatsapp: typeof x.supplierWhatsapp === 'string' ? x.supplierWhatsapp : undefined,
+              namaBahan: String(x.namaBahan),
+              totalKg: Number(x.totalKg),
+              hargaGrosirPerKg: Number(x.hargaGrosirPerKg),
+              timestamp: String(x.timestamp),
+              signature: String(x.signature),
+            });
+          }
+        }
         const views: SupplierPoolingView[] = snap.docs
           .filter((d) => d.data().supplierId === user.id)
           .map((d) => {
@@ -556,9 +787,29 @@ export async function handleFirestoreApiRequest(
               totalKg,
               sisaKg: Math.max(0, minKuotaKg - totalKg),
               status: p.status as SupplierPoolingView['status'],
+              po: poByKatalog.get(String(p.katalogId)),
             };
           });
         return { ok: true, status: 200, data: views };
+      }
+
+      const poSnap = await getDocs(collection(db, 'purchase_orders'));
+      const poByKatalog = new Map<string, PurchaseOrder>();
+      for (const d of poSnap.docs) {
+        const x = d.data();
+        if (typeof x.katalogId === 'string') {
+          poByKatalog.set(x.katalogId, {
+            idPo: String(x.idPo),
+            supplierId: String(x.supplierId),
+            supplierNama: String(x.supplierNama),
+            supplierWhatsapp: typeof x.supplierWhatsapp === 'string' ? x.supplierWhatsapp : undefined,
+            namaBahan: String(x.namaBahan),
+            totalKg: Number(x.totalKg),
+            hargaGrosirPerKg: Number(x.hargaGrosirPerKg),
+            timestamp: String(x.timestamp),
+            signature: String(x.signature),
+          });
+        }
       }
 
       const views: AdminPoolingView[] = snap.docs.map((d) => {
@@ -578,6 +829,7 @@ export async function handleFirestoreApiRequest(
           sisaKg: Math.max(0, minKuotaKg - totalKg),
           jumlahPeserta: totalKg > 0 ? 1 : 0,
           status: p.status as AdminPoolingView['status'],
+          po: poByKatalog.get(String(p.katalogId)),
         };
       });
       return { ok: true, status: 200, data: views };

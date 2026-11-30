@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Calculator, Plus, Save, ShoppingBag, Trash2 } from 'lucide-react';
 import { calculateHpp, formatAngka, formatRupiah } from '../../shared/hpp';
-import type { BahanResep, Katalog, Resep, UmkmPoolingView } from '../../shared/types';
+import type { BahanResep, Katalog, Resep, UmkmPoolingView, User } from '../../shared/types';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { apiRequest } from '../lib/api';
+import { auth } from '../lib/firebase';
+import { seedUmkmDummyResep } from '../lib/firestoreService';
 
 function createEmptyBahan(): BahanResep {
   return {
@@ -181,14 +183,34 @@ export function UmkmDashboard() {
     setJoiningId(null);
   }
 
+  async function handleSeedUmkm(user: User) {
+    const res = await seedUmkmDummyResep(user);
+    setSaveFeedback({ ok: res.ok, text: res.message });
+    await loadAllData();
+  }
+
   return (
     <DashboardLayout
       requiredRole="umkm"
       pageTitle="Kalkulator HPP Privat & Patungan Kuota"
       breadcrumb="Dasbor / UMKM"
     >
-      {() => (
+      {(user) => (
         <div className="space-y-6">
+          {auth.currentUser && resepList.length === 0 && !loadingData && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+              <div>
+                Belum ada resep tersimpan di akun UMKM Firestore Anda. Isi 2 contoh resep produksi dalam satu klik untuk langsung mencoba kalkulator HPP.
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSeedUmkm(user)}
+                className="rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 whitespace-nowrap"
+              >
+                Isi Contoh Resep UMKM
+              </button>
+            </div>
+          )}
           {/* Section 1: Kalkulator HPP Privat */}
           <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4">

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, FileSignature, XCircle } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { apiRequest } from '../lib/api';
+import { auth } from '../lib/firebase';
 import { verifyFirestorePoIntegrity } from '../lib/firestoreService';
 
 interface VerifyResult {
@@ -67,11 +68,14 @@ export function VerifyPoPage() {
         status: 'SAH',
         message: res.message ?? 'Tanda tangan PO sah dan terverifikasi oleh server.',
       });
-    } else if (await verifyFirestorePoIntegrity(payload, signature.trim())) {
+    } else if (
+      (res.source !== 'backend' || auth.currentUser !== null) &&
+      (await verifyFirestorePoIntegrity(payload, signature.trim()))
+    ) {
       setVerdict({
         valid: true,
         status: 'SAH',
-        message: 'Tanda tangan integritas PO sah dan cocok dengan payload dokumen.',
+        message: 'Tanda tangan integritas PO sah dan cocok dengan payload dokumen Firestore.',
       });
     } else {
       setVerdict({

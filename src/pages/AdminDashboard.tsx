@@ -108,17 +108,17 @@ export function AdminDashboard() {
     >
       {(user) => (
         <div className="space-y-6">
-          {auth.currentUser && katalogList.length === 0 && !loading && (
+          {auth.currentUser && katalogList.length < 7 && !loading && (
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
               <div>
-                Database Firestore belum memiliki data katalog. Isi data contoh awal (Biji Kopi Lokal, Gula Aren, dan Susu Bubuk) dalam satu klik.
+                Isi dataset contoh lengkap ke Cloud Firestore (katalog approved & pending, kuota terbuka/penuh, dan contoh PO bertanda tangan).
               </div>
               <button
                 type="button"
                 onClick={() => void handleSeedFirestore(user)}
                 className="rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 whitespace-nowrap"
               >
-                Isi Data Contoh ke Firestore
+                Lengkapi Data Contoh Firestore
               </button>
             </div>
           )}
